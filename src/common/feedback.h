@@ -7,7 +7,7 @@ struct Pad;
 
 namespace feedback {
 
-extern bool g_triggers;  // the settings file's impulse_triggers
+extern bool g_triggers;  // impulse_triggers on PC, hd_rumble on Switch
 extern bool g_crash;     // the settings file's crash_rumble
 
 void Pad(int port, input::Pad& pad);                     // GameInfo::pad: each polled pad

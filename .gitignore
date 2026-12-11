@@ -3,7 +3,12 @@
 *.xiso
 *.xbe
 /game/
-assets/
+/assets
+*.nro
+*.nso
+*.nsp
+*.elf
+*.bik
 # Recompiled / lifted code is a translation of the game's code; regenerate it from your own disc.
 generated/
 

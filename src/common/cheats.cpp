@@ -42,6 +42,9 @@
 //   screen. Health turned off mid-flight clears the god flag if this set it and lets the plane's health go down
 //   again (its minimum back to 0); the hangar's money, tokens and planes show the change when its screen is next read.
 #include "cheats.h"
+#ifdef __SWITCH__
+#include "quality.h"
+#endif
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -220,6 +223,9 @@ static int MoneyVar(const uint8_t* s) {
 
 // at "ret 0x04" (0x4388C) of getVar (0x43830): [esp] = the caller, [esp+4] = the name, eax = the value string
 void Cheats_GetVar(X86Context& ctx, uint8_t* base) {
+#ifdef __SWITCH__
+    if (platform::PictureVariable(ctx, base, false)) return;
+#endif
     if (!cheats::g_planes && !cheats::g_money && !cheats::g_tokens) return;
     uint32_t caller = Read32(base, ctx.esp);
     uint32_t name = Read32(base, ctx.esp + 4);
@@ -262,6 +268,9 @@ void Cheats_GetVar(X86Context& ctx, uint8_t* base) {
 // at setVar's entry (0x43890): [esp] = the caller, [esp+4] = the name, [esp+8] = the value string; true returns
 // without the write
 bool Cheats_SetVar(X86Context& ctx, uint8_t* base) {
+#ifdef __SWITCH__
+    if (platform::PictureVariable(ctx, base, true)) return true;
+#endif
     if (!cheats::g_money && !cheats::g_tokens) return false;
     uint32_t name = Read32(base, ctx.esp + 4), value = Read32(base, ctx.esp + 8);
     if (!name || !value) return false;

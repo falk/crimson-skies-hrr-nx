@@ -61,6 +61,17 @@ void Rumble(int port, uint16_t& left, uint16_t& right) {
         right = std::max(right, Clamp(crash));
     }
     if (!g_triggers) return;
+#ifdef __SWITCH__
+    // The Switch maps left to the low band and right to the high band.
+    // Accent the game's own pulses, leaving impacts and their fade intact.
+    if (level >= kCrashLevel || (g_crash && crash > 0)) return;
+    if (s.lt) left = Clamp(level * 1.5);
+    if (s.rt) right = Clamp(level * 1.5);
+    if (s.y && !s.lt && !s.rt) {
+        left = level;
+        right /= 2;
+    }
+#else
     // the trigger motors are weaker than the main ones: the game's levels are doubled for them
     double lt = s.lt ? level * 2.0 : 0.0, rt = s.rt ? level * 2.0 : 0.0;
     if (s.y) lt = rt = std::max({lt, rt, level * 0.6});
@@ -68,6 +79,7 @@ void Rumble(int port, uint16_t& left, uint16_t& right) {
     rt = std::max(rt, crash);
     // the game sets its rumble every frame: each setting lasts a little longer than that and the next one replaces it
     input::RumbleTriggers(port, Clamp(lt), Clamp(rt), 100);
+#endif
 }
 
 }  // namespace feedback

@@ -45,7 +45,15 @@ void Init() {
 // after "movss xmm0, [0x2C8368]" at 0x1308D9 and 0x130B23
 void FrameRate_Period(X86Context& ctx, uint8_t* base) {
     float period = 1.0f / float(frame_rate::Fps());
-    ctx.xmm[0].f[0] = period;
+    ctx.xmm[0].f[0] = period;  // the gate's own
+#ifdef __SWITCH__
+    // The 60 Hz display paces the game through the renderer's queue, and the gate spins (0x130397) until its period is
+    // over. At the display's own period it also kept the frames after a late one from running faster, so the queue
+    // took many frames to fill again: shorter, they catch up at once. The game's clock takes the real time either way.
+    constexpr float kCatchUp = 0.75f;
+    if (frame_rate::Fps() == 60) ctx.xmm[0].f[0] = period * kCatchUp;
+#endif
+    // the spinning part at 0x16B17A turns by this each frame: the display's period
     std::memcpy(base + 0x2C8368, &period, 4);
 }
 

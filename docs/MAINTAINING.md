@@ -1,26 +1,17 @@
-# Maintaining this port
+# Maintaining the Switch port
 
-For whoever picks this project up later, the author included. Since 1.16.0 the port is feature complete; what is
-left is bug fixes. This page says where things are and how a fix gets to players. The README has the player side,
-[RESEARCH.md](RESEARCH.md) the findings behind every fix, [PLAN.md](PLAN.md) the original plan.
+Run [the Docker build](../README.md#build-with-docker) after editing the game or SDK.
+Commit related changes together. Keep `assets/`, `generated/` and `out/` local.
 
-## The two repositories
+- `switch/` contains the deko3d renderer, platform code and build scripts.
+- `src/common/` contains the game hooks shared with the PC port.
+- `config/game.toml` and `switch/settings.toml.in` define recompiler settings and hook addresses.
+- `sdk/` contains the runtime and recompiler with Switch changes. Preserve its [license](../sdk/LICENSE)
+  and [third-party notices](../sdk/THIRD_PARTY.txt).
 
-- **This repository**: the game side. `src/common/` holds everything specific to Crimson Skies (launcher, frame
-  rate, widescreen, keyboard and mouse, cheats, rumble, updater), `config/game.toml` the recompiler's settings and
-  the game's hook addresses, `recomplauncher.json` the RecompLauncher manifest, `tools/` the release script.
-- **`sdk/`**: a submodule on [nacholuver1/XboxXBERecomp](https://github.com/nacholuver1/XboxXBERecomp), branch
-  `crimson-skies`, a fork of [TGP482/XboxXBERecomp](https://github.com/TGP482/XboxXBERecomp) (MIT). It holds the
-  recompiler and the runtime: Xbox kernel, Direct3D 8 on Direct3D 12 (`runtime/gpu/d3d12.cpp`: presentation, FSR 1,
-  screenshots), DirectSound on XAudio2, input through SDL3, settings (`runtime/app/`). A fix there is committed and
-  pushed in the fork first, then the submodule pin moves in this repository. Move the pin one change at a time.
+## Original Windows build
 
-Neither repository may hold game data or code translated from the game: the release translates the game on the
-player's PC from their own disc. Never commit anything from `assets/`, `generated/` or `out/`.
-
-## Build
-
-Requirements are in the README ("Building from source"). `build.bat` does everything the first time. After that:
+See [Windows requirements](windows.md#building-from-source). `build.bat` handles the first build.
 
 - `cmake --build out\build\release` rebuilds what changed. A runtime-only change rebuilds the exe; the game's code
   (`CrimsonSkies.dll`, translated at first start) counts as stale when it is older than the exe, so touch
@@ -43,11 +34,11 @@ Requirements are in the README ("Building from source"). `build.bat` does everyt
   draw, target and texture) for graphics bugs.
 - Steam Deck: players run the Windows zip under Proton. The bundled `d3dcompiler_47.dll` is required there.
 
-## Releasing a fix
+## Releasing a Windows fix
 
 1. Bump `project(VERSION)` in CMakeLists.txt (patch number for fixes). The updater compares it with GitHub's latest
    release.
-2. Commit the fork (if `sdk/` changed), push it, commit this repository with the new pin.
+2. Commit the source changes, including any SDK edits.
 3. `powershell -ExecutionPolicy Bypass -File tools\make_release.ps1 -NoBuild` (after a build) writes
    `dist\CrimsonSkiesRecomp-<version>-win64.zip`. It refuses game files. Keep the asset name ending in
    `-win64.zip`: the built-in updater looks for exactly that, and checks GitHub's SHA-256 digest of it.
@@ -73,6 +64,6 @@ the newest log and the settings file; never ask for game files.
 
 ## Licenses
 
-This repository and the fork are MIT. THIRD_PARTY_NOTICES.md lists everything bundled (SDL3 zlib, Clang/LLD Apache
+The project and SDK use the MIT license. THIRD_PARTY_NOTICES.md lists everything bundled (SDL3 zlib, Clang/LLD Apache
 2.0 with LLVM exceptions, AMD FSR 1 MIT, Dear ImGui, toml++, Zydis MIT, Microsoft's redistributables). AI
 assistance is stated in the README; keep doing so for new work.

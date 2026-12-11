@@ -2,6 +2,10 @@
 
 ## Xbox XBE Recomp
 
+The Switch port includes the modified SDK directly under `sdk/`, imported from revision
+`d218938455902a904dbb8a7e0e706d2d54a66802`. See the [MIT license](sdk/LICENSE) and
+[SDK notices](sdk/THIRD_PARTY.txt).
+
 https://github.com/TGP482/XboxXBERecomp — MIT License, Copyright (c) 2026 TGP482. The recompiler and the runtime
 (kernel, Direct3D 8 on Direct3D 12, DirectSound on XAudio2, input) this port is built on. This project uses a fork,
 [nacholuver1/XboxXBERecomp](https://github.com/nacholuver1/XboxXBERecomp) (branch `crimson-skies`), which stays
@@ -85,6 +89,38 @@ SOFTWARE.
 
 The launcher's window and Direct3D 11 device setup follow Dear ImGui's `example_win32_directx11` (MIT License,
 Copyright (c) 2014-2024 Omar Cornut; see `licenses/dear-imgui.txt`).
+
+## SMAA
+
+The Switch build's anti-aliasing uses SMAA (https://github.com/iryoku/smaa): `switch/deko3d/smaa/` holds its
+`SMAA.hlsl`, `AreaTex.h` and `SearchTex.h` unchanged, and `smaa_src.h`, the shader as C++ text.
+
+```
+Copyright (C) 2013 Jorge Jimenez (jorge@iryoku.com)
+Copyright (C) 2013 Jose I. Echevarria (joseignacioechevarria@gmail.com)
+Copyright (C) 2013 Belen Masia (bmasia@unizar.es)
+Copyright (C) 2013 Fernando Navarro (fernandn@microsoft.com)
+Copyright (C) 2013 Diego Gutierrez (diegog@unizar.es)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software is furnished to do so,
+subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software. As clarification, there is no
+requirement that the copyright notice and permission be included in binary
+distributions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
 
 ## Projects studied (no code taken)
 

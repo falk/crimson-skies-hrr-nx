@@ -294,52 +294,94 @@ XPP_MemoryUnitType          = 0x285820
 at = 0x1308D9
 call = "FrameRate_Period"
 after = true
+reads_sse = false
 
 [[hook]]
 at = 0x130B23
 call = "FrameRate_Period"
 after = true
+reads_sse = false
 
 [[hook]]
 at = 0x12FBCD
 call = "FrameRate_CarryMs"
+reads_sse = false
 
 # the world's frame time from the exact elapsed time instead of whole milliseconds (src/common/frame_rate.cpp)
 [[hook]]
 at = 0x3D044
 call = "FrameRate_Dt"
+reads_sse = false
 
 # true 16:9 and the fov setting: the x and y scales the camera passes to 0x5DD10 (src/common/widescreen.cpp)
 [[hook]]
 at = 0x2D6DA
 call = "Widescreen_Scale"
+reads_sse = false
 
 # HUD markers with fit_hud on a wide screen: the world-to-screen's x spread for the HUD's callers (issue #10)
 [[hook]]
 at = 0x2B7A9
 call = "Widescreen_HudProject"
+reads_sse = false
 
 # the camera's view sway added once per frame, scaled to the frame time (src/common/frame_rate.cpp)
 [[hook]]
 at = 0xD41B2
 call = "FrameRate_ViewSway"
+reads_sse = false
 
 # cheats (src/common/cheats.cpp): the god flag at a player's spawn, the players' secondary ammo and boost in each
 # plane's boost update, and the plane-unlock variables as getVar returns them
 [[hook]]
 at = 0xA5CED
 call = "Cheats_God"
+reads_sse = false
 
 [[hook]]
 at = 0xD4253
 call = "Cheats_Plane"
+reads_sse = false
 
 [[hook]]
 at = 0x4388C
 call = "Cheats_GetVar"
+reads_sse = false
 
 # the money and tokens cheats drop the game's writes to them (src/common/cheats.cpp)
 [[hook]]
 at = 0x43890
 call = "Cheats_SetVar"
 on_true = "ret"
+reads_sse = false
+
+# the D3DX 4x4 matrix product in native code, the same bits (src/common/fast_math.cpp): the x87 routine was the game
+# thread's busiest function on the Switch Lite
+[[hook]]
+at = 0x21357C
+call = "Math_MatrixMultiply"
+on_true = "ret"
+reads_sse = false
+
+# prefetches in the loops over the game's objects: on the Switch Lite the game thread spent half its time on reads of
+# object memory, most of them the first touch of the next object. They change nothing the game computes
+# (sdk/runtime/cpu/x86_ops.h)
+[[inline]]  # 0x4A410, the visible objects of a cell: flags and mark, vtable, bounds
+at = 0x4A430
+code = "x86_prefetch_list(base, ctx.ebp, 8, 0xB0, 0, 0x54);"
+
+[[inline]]  # 0x3C990, the next live object of the update list ({4: slots, 0x8004: count}): vtable, flags
+at = 0x3C9E2
+code = "x86_prefetch_slot(base, ctx.eax + ctx.ecx * 4 + 12, ctx.eax + 4 + X86_MEM32(ctx.eax + 0x8004) * 4, 0, 0x114, 0x1B0);"
+
+[[inline]]  # 0x7F760, the objects updated each frame: flags, vtable, the time they keep
+at = 0x7F7BA
+code = "x86_prefetch_slot(base, ctx.eax + ctx.edi * 4 + 12, ctx.eax + 4 + X86_MEM32(ctx.eax + 0x8004) * 4, 0xAC, 0, 0x34);"
+
+[[inline]]  # 0x74670, a model node's children (pointers from [node+0x78] to [node+0x80]): matrix, children, flags
+at = 0x74801
+code = "x86_prefetch_slot(base, ctx.ecx + ctx.esi * 4 + 4, X86_MEM32(ctx.ebx + 0x80), 0x44, 0x74, 0xBC);"
+
+[[inline]]  # 0x74BC0, the same
+at = 0x74CE2
+code = "x86_prefetch_slot(base, ctx.ecx + ctx.esi * 4 + 4, X86_MEM32(ctx.ebx + 0x80), 0x44, 0x74, 0xBC);"

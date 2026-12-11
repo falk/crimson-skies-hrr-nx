@@ -1,0 +1,11 @@
+# The game's database loader. Reserve space before allocation and add the picture sliders
+# after the read, before the loader resolves the in-memory tables.
+[[hook]]
+at = 0x29F94
+call = "Switch_MenuSize"
+reads_sse = false
+
+[[hook]]
+at = 0x29FAA
+call = "Switch_MenuLoaded"
+reads_sse = false

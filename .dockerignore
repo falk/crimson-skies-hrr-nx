@@ -1,0 +1,16 @@
+# Only the SDK and compiler build inputs belong in the builder image.
+**
+!sdk/
+!sdk/**
+!switch/tools/CMakeLists.txt
+!switch/build-uam.sh
+!switch/deko3d/uam-library.patch
+**/.git
+**/out
+**/build
+**/assets
+**/generated
+**/*.xbe
+**/*.nro
+**/*.iso
+**/*.bik
