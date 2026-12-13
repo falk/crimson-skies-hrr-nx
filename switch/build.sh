@@ -62,6 +62,7 @@ fi
 # portable hooks, this folder's platform layer and renderer
 SRC="$(ls "$RT"/*/*.cpp | grep -Ev '/runtime/app/|/core/input.cpp|/gpu/(d3d12|texturedumper|movies).cpp|/audio/xaudio2.cpp')
      $REPO/src/game/hooks.cpp $REPO/src/common/frame_rate.cpp $REPO/src/common/widescreen.cpp $REPO/src/common/feedback.cpp
+     $REPO/src/common/view_cull.cpp $REPO/src/common/draw_distance.cpp
      $REPO/src/common/cheats.cpp $REPO/src/common/fast_math.cpp
      $(ls "$SW"/*.cpp) $(ls "$DK"/*.cpp)"
 objs=(); compile_jobs=()

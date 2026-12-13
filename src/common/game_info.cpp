@@ -4,6 +4,7 @@
 #include "feedback.h"
 #include "fps_overlay.h"
 #include "frame_rate.h"
+#include "hotas.h"
 #include "kbm.h"
 #include "launcher.h"
 #include "updater.h"
@@ -59,7 +60,18 @@ bool Message(void* hwnd, uint32_t msg, uintptr_t wp, intptr_t lp, intptr_t* resu
 }
 
 // each polled pad: keyboard and mouse added to their player, then the trigger rumble reads what is held
+void LoadMore(const void* table) {
+    kbm::Load(table);
+    hotas::Load(table);
+}
+
+void SaveMore(void* table) {
+    kbm::Save(table);
+    hotas::Save(table);
+}
+
 void Pad(int port, input::Pad& pad) {
+    hotas::Pad(port, pad);  // a flight stick first: the keyboard and mouse add to it
     kbm::Pad(port, pad);
     feedback::Pad(port, pad);
 }
@@ -98,11 +110,14 @@ const app::GameInfo app::kGame = {
                 {"impulse_triggers", &feedback::g_triggers, nullptr},  // trigger motors follow the game's rumble
                 {"crash_rumble", &feedback::g_crash, nullptr},         // collisions held and faded
                 {"fov", nullptr, &widescreen::g_fov},
+                {"draw_distance", nullptr, &widescreen::g_draw_distance},  // far clip, percent of the original
                 {"input_device", nullptr, &kbm::g_device},        // 0 auto, 1 controller, 2 keyboard and mouse
                 {"mouse_mode", nullptr, &kbm::g_mouse_mode},      // 0 off, 1 left stick, 2 right stick
                 {"mouse_sensitivity", nullptr, &kbm::g_mouse},    // percent
                 {"mouse_pitch", &kbm::g_mouse_pitch, nullptr},    // the mouse pitches as well as turns
                 {"keyboard_player", nullptr, &kbm::g_player},     // 1-4: the player the keyboard and mouse fly as, 2-4 for local multiplayer
+                {"hotas_player", nullptr, &hotas::g_player},      // 0 off, 1-4: the player a flight stick / HOTAS flies as
+                {"hotas_deadzone", nullptr, &hotas::g_deadzone},  // percent, stick axes
                 {"cheat_health", &cheats::g_health, nullptr},     // the game's god cheat at every spawn
                 {"cheat_ammo", &cheats::g_ammo, nullptr},         // secondary weapons stay full
                 {"cheat_boost", &cheats::g_boost, nullptr},       // boost never runs out
@@ -110,8 +125,8 @@ const app::GameInfo app::kGame = {
                 {"cheat_money", &cheats::g_money, nullptr},       // 999,999 money, spending costs nothing (not saved)
                 {"cheat_tokens", &cheats::g_tokens, nullptr},     // 999 upgrade tokens, upgrades cost none (not saved)
                 {"cheat_keys", &cheats::g_keys, nullptr}},        // F5-F10 toggle the cheats in game
-    .load = kbm::Load,                      // reads more from the settings file's toml::table
-    .save = kbm::Save,                      // writes more into it
+    .load = LoadMore,                      // reads more from the settings file's toml::table
+    .save = SaveMore,                      // writes more into it
     .init = Startup,                      // after the settings load, before the window and boot
     .loaded = nullptr,                    // image in memory, before its entry point runs
     .window = nullptr,                    // the game window is up

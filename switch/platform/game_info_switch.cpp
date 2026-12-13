@@ -24,6 +24,7 @@ const app::GameInfo app::kGame = {
                 {"hd_rumble", &feedback::g_triggers, nullptr},    // directional accents on the game's vibration
                 {"crash_rumble", &feedback::g_crash, nullptr},    // collisions held and faded
                 {"fov", nullptr, &widescreen::g_fov},             // field of view, percent of the original
+                {"draw_distance", nullptr, &widescreen::g_draw_distance},
                 {"cheat_health", &cheats::g_health, nullptr},     // the game's god cheat at every spawn
                 {"cheat_ammo", &cheats::g_ammo, nullptr},         // secondary weapons stay full
                 {"cheat_boost", &cheats::g_boost, nullptr},       // boost never runs out

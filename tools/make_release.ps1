@@ -88,6 +88,36 @@ $bad = Get-ChildItem $stage -Recurse -File | Where-Object {
 }
 if ($bad) { throw "game, generated or player files in the release: $($bad.FullName -join ', ')" }
 
-Compress-Archive -Path $stage -DestinationPath $zip -CompressionLevel Optimal
+# Not Compress-Archive: Windows PowerShell 5.1 writes backslashes into entry names, so on Linux every
+# file extracts as one file named "folder\file" (issue #21). Entry names here use "/" as the zip spec says.
+Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+if (Test-Path $zip) { Remove-Item $zip -Force }
+$zipTmp = "$zip.tmp"  # a failed run never leaves a half-written release zip
+if (Test-Path $zipTmp) { Remove-Item $zipTmp -Force }
+$stageItem = Get-Item $stage
+$base = $stageItem.Parent.FullName.TrimEnd('\') + '\'
+$za = [System.IO.Compression.ZipFile]::Open($zipTmp, 'Create')
+try {
+    $files = @(Get-ChildItem $stage -Recurse -File)
+    foreach ($f in $files) {
+        $entry = $f.FullName.Substring($base.Length).Replace('\', '/')
+        [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($za, $f.FullName, $entry, 'Optimal')
+    }
+    # empty folders (none today: assets\ holds a placeholder file) need their own entry, with a trailing "/"
+    foreach ($d in Get-ChildItem $stage -Recurse -Directory) {
+        if (-not (Get-ChildItem -LiteralPath $d.FullName | Select-Object -First 1)) {
+            [void]$za.CreateEntry($d.FullName.Substring($base.Length).Replace('\', '/') + '/')
+        }
+    }
+} finally { $za.Dispose() }
+# assert: no backslash in any entry name
+$za = [System.IO.Compression.ZipFile]::OpenRead($zipTmp)
+try {
+    $badNames = @($za.Entries | Where-Object { $_.FullName.Contains('\') })
+    $fileEntries = @($za.Entries | Where-Object { -not $_.FullName.EndsWith('/') }).Count
+} finally { $za.Dispose() }
+if ($badNames.Count) { throw "zip entries with backslashes: $($badNames.Count)" }
+if ($fileEntries -ne $files.Count) { throw "zip holds $fileEntries files, staging has $($files.Count)" }
+Move-Item $zipTmp $zip
 $size = [math]::Round((Get-Item $zip).Length / 1MB, 1)
 "Release: $zip ($size MB)"

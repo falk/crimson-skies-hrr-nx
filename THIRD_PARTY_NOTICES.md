@@ -122,10 +122,17 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
+## miniz 3.0.2
+
+The updater and the AI-cutscene setup unpack zips with [miniz](https://github.com/richgel999/miniz) (MIT,
+Copyright 2013-2014 RAD Game Tools and Valve Software, Copyright 2010-2014 Rich Geldreich and Tenacious Software
+LLC), vendored in `third_party/miniz/` with its LICENSE file.
+
 ## Projects studied (no code taken)
 
 These informed the work; nothing was copied from them unless listed above.
 
+- **Shagg88/SkyRoad** (MIT, https://gitlab.com/shagg88/skyroad): `draw_distance` (the level far clip read at 0x47C50, scaled after) and the view-box widening (0x7AEB0) follow its `src/common/draw_distance.cpp` and `view_cull.cpp`. Ideas and addresses only; the code is our own, and the addresses were checked against this build.
 - **crazyriddler/xbased**: its 60 and 120 fps patches for this game describe the frame gate (period at 0x2C8368,
   loads at 0x1308D9 / 0x130B23) and the dropped milliseconds at 0x12FBCD. The unlock here is written from that
   description as hooks.

@@ -252,6 +252,8 @@ general bug.)
 |---|---|---|---|
 | Boosting while turning shows a second copy of the plane's tail and wings | The lens is a pretransformed quad drawn back over the plane; HUD fit narrowed it toward the screen centre (x 0.75 at 16:9), but the copy it samples (a 256x256 render target) was not narrowed | SDK `HudFit`: skip draws that sample a render target | F3 capture: plane position in the 256x256 copy vs on screen |
 | The boost blur keeps parts of earlier frames | Draw blends the back buffer (LIN_X8R8G8B8) into the 256x256 copy with the back buffer's alpha as weight; X8 must read alpha 1, the host BGRA8 target kept stale alpha | SDK `BindTargetTexture`: force SRV alpha 1 for X1R5G5B5, R5G6B5, X8R8G8B8 | F3 capture; a test clear colour showed the blend weight varied per pixel |
+| Boosting shows a dark, glassy, marbled sphere over the plane and no bright engine glow (player reports, 2026-12-13; present since at least v1.9.3) | The lens' bump env map (fmt 0x3A, 128x128, 8 mips, trilinear, no COLORSIGN) holds two's complement bytes; the shader decoded them with `sbyte()` after the bilinear filter, so -1 and +1 neighbours blended through the 128 wrap into full-scale offsets that fetched dark sea into the lens | SDK `sbumpt` (shaders.cpp): signed decode per texel, then bilinear per mip level and a lerp between levels; backend flag `kTexBumpBase` (d3d12.cpp BindGuestTexture) for the game's own 8 bit texels with bilinear min/mag, mips off or linear, no bias | Independent diagnoses by Fable (decode order) and Codex (lens bump path); F3 capture work/boostdiag/cap_new3: lens stage flag 20, shader `sbumpt(tex0`; the old fix v1.9.3 (HudFit skip, X8 alpha) was cleared |
+
 
 The 256x256 copy lives at the depth buffer's address (0x01A3E000); colour and depth are separate host resources here, but with alpha 1 the copy is fully replaced each frame, so no aliasing emulation is needed. The shimmer is a programmable pixel shader (bumpenv mode 6 on stage 1, no COLORSIGN). The fixed-function bump env op and signed bump filtering were added in the same release but are not exercised by it.
 
@@ -310,3 +312,7 @@ Seen once, in mission 2 after the AA gun fix. One core busy. lldb on the frozen 
 The SDK's `GetExitCodeThread` path is fine: `MarkExited` sets the thread object's signal state at `+4`,
 which XAPI reads. It doesn't write the exit code at `+0x120` (XAPI reads it as the exit code). Harmless here,
 but worth fixing if a title checks codes.
+
+## Xbox saves (issue #18)
+
+Saves are signed with HMAC-SHA1 under the XBE certificate's signature key; the runtime exported a zero key. Fixed in the SDK fork (`savesig.cpp`), old saves migrated with a backup. Details and the import steps: `docs/xbox-saves.md`.

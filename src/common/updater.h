@@ -26,7 +26,7 @@ bool Relaunch();            // once Ready: start the new version with the same c
 // progress gets the bytes so far and the total (0 when unknown)
 bool Download(const std::string& url, const std::filesystem::path& to, const std::string& sha256,
               const std::function<void(uint64_t, uint64_t)>& progress, std::string& err);
-// a zip unpacked into dir with Windows' tar.exe; only: one member's path inside the zip, empty for all
+// a zip unpacked into dir by our own unzip; only: one member's (or folder's) path inside the zip, empty for all
 bool Unpack(const std::filesystem::path& zip, const std::filesystem::path& dir, const std::wstring& only = {});
 
 }  // namespace updater

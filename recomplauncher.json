@@ -209,6 +209,18 @@
       "defaults": { "fov": "100" }
     },
     {
+      "id": "draw_distance", "label": "Draw distance", "group": "Graphics",
+      "help": "How far ahead the level is drawn. Higher shows distant things sooner and costs speed on big levels.",
+      "choices": [
+        { "label": "100% (original)", "set": { "draw_distance": "100" } },
+        { "label": "150%", "set": { "draw_distance": "150" } },
+        { "label": "200%", "set": { "draw_distance": "200" } },
+        { "label": "300%", "set": { "draw_distance": "300" } },
+        { "label": "400%", "set": { "draw_distance": "400" } }
+      ],
+      "defaults": { "draw_distance": "100" }
+    },
+    {
       "id": "fit_hud", "label": "HUD", "group": "Graphics",
       "help": "Fit keeps the HUD and menus in their original shape, centered, on a wide screen. Stretch draws them across the width.",
       "choices": [
@@ -291,6 +303,30 @@
         { "label": "300%", "set": { "mouse_sensitivity": "300" } }
       ],
       "defaults": { "mouse_sensitivity": "100" }
+    },
+    {
+      "id": "hotas_player", "label": "Flight stick / HOTAS", "group": "Controls",
+      "help": "A USB flight stick, throttle or pedals that Windows does not treat as a gamepad flies this player. Off by default. Axes and buttons are in the [hotas] table of settings.toml (docs/hotas.md); the log lists each device and which axis or button you moved.",
+      "choices": [
+        { "label": "Off", "set": { "hotas_player": "0" } },
+        { "label": "Player 1", "set": { "hotas_player": "1" } },
+        { "label": "Player 2", "set": { "hotas_player": "2" } },
+        { "label": "Player 3", "set": { "hotas_player": "3" } },
+        { "label": "Player 4", "set": { "hotas_player": "4" } }
+      ],
+      "defaults": { "hotas_player": "0" }
+    },
+    {
+      "id": "hotas_deadzone", "label": "Flight stick dead zone", "group": "Controls",
+      "help": "How far the stick must move before it counts, so a worn centre does not drift.",
+      "choices": [
+        { "label": "0%", "set": { "hotas_deadzone": "0" } },
+        { "label": "5%", "set": { "hotas_deadzone": "5" } },
+        { "label": "8%", "set": { "hotas_deadzone": "8" } },
+        { "label": "12%", "set": { "hotas_deadzone": "12" } },
+        { "label": "20%", "set": { "hotas_deadzone": "20" } }
+      ],
+      "defaults": { "hotas_deadzone": "8" }
     },
     {
       "id": "impulse_triggers", "label": "Impulse triggers", "group": "Controls",

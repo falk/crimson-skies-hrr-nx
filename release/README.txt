@@ -33,8 +33,8 @@ RecompLauncher
 Steam Deck and Linux (Proton)
   Players run it at a steady 60 fps on the Steam Deck. In Desktop Mode:
   1. Download the -win64.zip and extract it with Ark (right-click it, Extract, Extract archive here). Check that
-     the new folder has CrimsonSkies.exe next to the assets, compiler and licenses folders. Some SteamOS unzip
-     tools drop the folders and leave every file in one place: if so, delete it and extract again with Ark.
+     the new folder has CrimsonSkies.exe next to the assets, compiler and licenses folders. Zips from releases before 1.18.4 were packed
+     wrongly for Linux (every file extracts with its whole path as its name): use 1.18.4 or newer.
   2. Optional: copy your .iso into the assets folder (or pick it in the launcher later).
   3. In Steam: Games, Add a Non-Steam Game to My Library, and pick CrimsonSkies.exe. In its Properties,
      Compatibility, tick "Force the use of a specific Steam Play compatibility tool" and pick Proton

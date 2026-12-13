@@ -3,7 +3,7 @@
 cmake_minimum_required(VERSION 3.25)
 # the release version: the launcher shows it and compares it with GitHub's latest release (src/common/updater.cpp);
 # tools/make_release.ps1 packs this version
-project(crimsonskies VERSION 1.18.1 LANGUAGES C CXX)
+project(crimsonskies VERSION 1.19.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -42,5 +42,11 @@ add_xbe_image(CrimsonSkies default.xbe game.toml ${GAME_PARTITIONS} game)
 
 # the pre-game launcher (src/common/launcher.cpp) draws with ImGui on Direct3D 11, before the game's window
 target_sources(CrimsonSkies PRIVATE ${imgui_SOURCE_DIR}/backends/imgui_impl_dx11.cpp)
+# miniz (MIT, third_party/miniz): the updater's unzip; no tar.exe under Wine/Proton
+target_sources(CrimsonSkies PRIVATE third_party/miniz/miniz.c)
+target_include_directories(CrimsonSkies PRIVATE third_party/miniz)
+target_compile_definitions(CrimsonSkies PRIVATE MINIZ_NO_ZLIB_COMPATIBLE_NAMES MINIZ_NO_DEFLATE_APIS)
 target_link_libraries(CrimsonSkies PRIVATE d3d11 comdlg32 winhttp bcrypt)
+# SDL3's headers for the flight stick reader (src/common/hotas.cpp); the SDK links the static library
+target_include_directories(CrimsonSkies PRIVATE $<TARGET_PROPERTY:SDL3::SDL3-static,INTERFACE_INCLUDE_DIRECTORIES>)
 target_compile_definitions(CrimsonSkies PRIVATE CS_VERSION="${PROJECT_VERSION}")

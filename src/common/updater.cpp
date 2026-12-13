@@ -2,7 +2,7 @@
 // newer than this build, its Updates row offers it and StartInstall:
 //  1. downloads the release's CrimsonSkiesRecomp-<version>-win64.zip into update\ beside the exe, hashing it as it
 //     comes, and refuses it when the SHA-256 differs from the one GitHub lists for the file;
-//  2. unpacks it with Windows' own tar.exe (Windows 10 1803 and later);
+//  2. unpacks it with its own unzip (miniz; Wine and Proton have no tar.exe);
 //  3. moves each new file over the old one, renaming the old one to <name>.old first (Windows lets a running exe and
 //     its loaded DLLs be renamed, not overwritten) and undoing all of it when a move fails;
 //  4. Relaunch starts the new exe, whose Cleanup deletes the .old files and the download.
@@ -31,6 +31,7 @@
 
 #include "app/app.h"
 #include "core/log.h"
+#include "unzip.h"
 
 #ifndef CS_VERSION
 #define CS_VERSION "0.0.0"
@@ -249,19 +250,6 @@ void Check() {
     g_state = State::Available;
 }
 
-// runs a program hidden and waits; true when it returned 0
-bool Run(std::wstring cmd) {
-    STARTUPINFOW si{sizeof(si)};
-    PROCESS_INFORMATION pi{};
-    if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) return false;
-    WaitForSingleObject(pi.hProcess, INFINITE);
-    DWORD code = 1;
-    GetExitCodeProcess(pi.hProcess, &code);
-    CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
-    return code == 0;
-}
-
 void Install() {
     std::string url, sha;
     {
@@ -303,16 +291,16 @@ void Install() {
         LOGI("Update: downloaded %llu bytes, sha256 %s (matches)", (unsigned long long)got, have.c_str());
     }
 
-    // 2. unpack with Windows' tar.exe
+    // 2. unpack
     g_state = State::Installing;
-    wchar_t sys[MAX_PATH] = L"C:\\Windows\\System32";
-    GetSystemDirectoryW(sys, MAX_PATH);
     fs::create_directories(unpacked, ec);
-    std::wstring cmd = L"\"" + (fs::path(sys) / "tar.exe").wstring() + L"\" -xf \"" + zip.wstring() + L"\" -C \"" +
-                       unpacked.wstring() + L"\"";
-    if (!Run(cmd)) {
-        Fail("Could not unpack the download (needs Windows 10 1803 or later)");
-        return;
+    {
+        std::string why = unzip::Extract(zip, unpacked, L"");
+        if (!why.empty()) {
+            fs::remove_all(unpacked, ec);
+            Fail("Could not unpack the download: " + why);
+            return;
+        }
     }
     // the zip holds one folder, CrimsonSkiesRecomp-<version>-win64, with the exe in it
     fs::path root;
@@ -342,6 +330,11 @@ void Install() {
         Fail("Could not read the unpacked files");
         return;
     }
+    for (const fs::path& src : files)  // a ".old" name would collide with the backups the swap keeps
+        if (_wcsicmp(src.extension().c_str(), L".old") == 0) {
+            Fail("The download holds a .old file");
+            return;
+        }
     for (const fs::path& src : files) {
         fs::path rel = fs::relative(src, root, ec), target = exe / rel;
         // never the player's files, should a release ever carry them
@@ -353,12 +346,17 @@ void Install() {
         old += L".old";
         bool had = fs::exists(target, ec);
         if (had && !MoveFileExW(target.c_str(), old.c_str(), MOVEFILE_REPLACE_EXISTING)) {
-            undo();
+            DWORD err = GetLastError();
             std::u8string u = rel.u8string();
+            LOGE("Update: moving %s aside failed (Win32 error %lu)", reinterpret_cast<const char*>(u.c_str()), err);
+            undo();
             Fail("Could not replace " + std::string(u.begin(), u.end()) + " (is it open?)");
             return;
         }
         if (!MoveFileExW(src.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED)) {
+            DWORD err = GetLastError();
+            std::u8string u = rel.u8string();
+            LOGE("Update: writing %s failed (Win32 error %lu)", reinterpret_cast<const char*>(u.c_str()), err);
             if (had) MoveFileExW(old.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING);
             undo();
             Fail("Could not write the new files (is the folder read-only?)");
@@ -417,14 +415,11 @@ bool Download(const std::string& url, const fs::path& to, const std::string& sha
 }
 
 bool Unpack(const fs::path& zip, const fs::path& dir, const std::wstring& only) {
-    wchar_t sys[MAX_PATH] = L"C:\\Windows\\System32";
-    GetSystemDirectoryW(sys, MAX_PATH);
     std::error_code ec;
     fs::create_directories(dir, ec);
-    std::wstring cmd = L"\"" + (fs::path(sys) / "tar.exe").wstring() + L"\" -xf \"" + zip.wstring() + L"\" -C \"" +
-                       dir.wstring() + L"\"";
-    if (!only.empty()) cmd += L" \"" + only + L"\"";
-    return Run(cmd);
+    std::string why = unzip::Extract(zip, dir, only);
+    if (!why.empty()) LOGE("Unpack %s: %s", zip.filename().string().c_str(), why.c_str());
+    return why.empty();
 }
 
 const char* Version() { return CS_VERSION; }
