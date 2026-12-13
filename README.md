@@ -15,7 +15,9 @@ The NRO contains code translated from your game.
 
 ## Build with Docker
 
-You need Git, Bash and Docker with Linux containers. The SDK is included in `sdk/`.
+You need Git, Bash and Docker with Linux containers. The builder fetches the
+[recompiler fork](https://github.com/falk/XboxXBERecomp) pinned in `switch/tools/recompiler.cmake`.
+The game uses the specialized runtime and XDK files in `sdk/`.
 
 ```sh
 git clone https://github.com/falk/crimson-skies-hrr-nx.git

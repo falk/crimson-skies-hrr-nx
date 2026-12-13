@@ -3,6 +3,7 @@
 !sdk/
 !sdk/**
 !switch/tools/CMakeLists.txt
+!switch/tools/recompiler.cmake
 !switch/build-uam.sh
 !switch/deko3d/uam-library.patch
 **/.git

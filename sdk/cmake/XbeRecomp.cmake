@@ -53,16 +53,16 @@ add_custom_target(compiler_files ALL
     VERBATIM)
 
 # x86 to C++ recompiler
-file(GLOB XBE_RECOMP_SOURCES CONFIGURE_DEPENDS ${XBE_SDK_DIR}/tools/recomp/*.cpp)
+file(GLOB XBE_RECOMP_SOURCES CONFIGURE_DEPENDS ${XBE_RECOMP_DIR}/tools/recomp/*.cpp)
 add_executable(xbe_recomp ${XBE_RECOMP_SOURCES})
 set_target_properties(xbe_recomp PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${XBE_COMPILER_DIR})
-target_include_directories(xbe_recomp PRIVATE ${XBE_SDK_DIR}/runtime ${XBE_SDK_DIR}/tools/recomp)
+target_include_directories(xbe_recomp PRIVATE ${XBE_RECOMP_DIR}/runtime ${XBE_RECOMP_DIR}/tools/recomp)
 target_compile_definitions(xbe_recomp PRIVATE _CRT_SECURE_NO_WARNINGS)
 target_link_libraries(xbe_recomp PRIVATE Zydis tomlplusplus::tomlplusplus)
 
 # XDK signature scanner that writes a new title's config
-add_executable(xbe_symbols ${XBE_SDK_DIR}/tools/symbols/main.cpp)
-target_include_directories(xbe_symbols PRIVATE ${XBE_SDK_DIR}/runtime)
+add_executable(xbe_symbols ${XBE_RECOMP_DIR}/tools/symbols/main.cpp)
+target_include_directories(xbe_symbols PRIVATE ${XBE_RECOMP_DIR}/runtime)
 target_compile_definitions(xbe_symbols PRIVATE _CRT_SECURE_NO_WARNINGS)
 target_link_libraries(xbe_symbols PRIVATE Zydis tomlplusplus::tomlplusplus)
 

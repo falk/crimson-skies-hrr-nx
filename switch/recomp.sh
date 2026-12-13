@@ -9,10 +9,10 @@ sed '/^library *=/d' config/game.toml > "$out/game.toml"
 cat switch/settings.toml.in >> "$out/game.toml"
 
 # Reuse the translation only while the executable, configuration and compiler match.
-key=$(sha256sum assets/default.xbe "$out/game.toml" /opt/tools/xbe_recomp sdk/xdk/5659/*.toml)
+key=$(sha256sum assets/default.xbe "$out/game.toml" "${XBE_RECOMP:-/opt/tools/xbe_recomp}" sdk/xdk/5659/*.toml)
 if [[ -f "$gen/x86_func_mapping.cpp" && -f "$out/recomp.key" && "$(<"$out/recomp.key")" == "$key" ]]; then
     exit 0
 fi
 rm -f "$out/recomp.key"
-/opt/tools/xbe_recomp "$out/game.toml" assets/default.xbe "$gen" --xdk sdk/xdk
+"${XBE_RECOMP:-/opt/tools/xbe_recomp}" "$out/game.toml" assets/default.xbe "$gen" --xdk sdk/xdk
 printf '%s\n' "$key" > "$out/recomp.key"

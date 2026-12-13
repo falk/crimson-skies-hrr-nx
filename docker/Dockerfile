@@ -11,8 +11,8 @@ COPY switch/deko3d/uam-library.patch switch/deko3d/
 RUN bash switch/build-uam.sh -o /opt/uam && rm -rf /opt/uam/src/.git
 
 COPY sdk/ sdk/
-COPY switch/tools/CMakeLists.txt switch/tools/
-RUN cmake -S switch/tools -B /opt/tools -G Ninja -DCMAKE_BUILD_TYPE=Release -DSDK=/work/sdk \
+COPY switch/tools/CMakeLists.txt switch/tools/recompiler.cmake switch/tools/
+RUN cmake -S switch/tools -B /opt/tools -G Ninja -DCMAKE_BUILD_TYPE=Release \
     && cmake --build /opt/tools --target xbe_recomp -j "$JOBS" \
     && mkdir -p assets out/switch
 
