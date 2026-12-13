@@ -232,66 +232,105 @@ extern "C" __attribute__((used)) void sub_000629F0(X86Context& ctx, uint8_t* bas
     ctx.esp += 8;
 }
 
-// 0x00049C70: Linked-list AABB overlap culler (__thiscall, ret 8).
-// Branchless NEON 3-axis overlap test eliminates 6+ branch mispredictions per scene node.
-extern "C" __attribute__((used)) void sub_00049C70(X86Context& ctx, uint8_t* base) {
-    uint32_t box_va, node_va;
-    std::memcpy(&box_va, base + ctx.esp + 4, 4);
-    std::memcpy(&node_va, base + ctx.esp + 8, 4);
-    if (node_va) {
-        const uint32_t this_va = ctx.ecx;
-        uint32_t frame_id;
-        std::memcpy(&frame_id, base + 0x3134ACu, 4);
-        float box[6];
-        std::memcpy(box, base + box_va, sizeof(box));
+// The cell traversal and single-list query use the same test and ordered output list.
+namespace {
+struct CullBounds {
 #if defined(__aarch64__)
-        const float bmin_a[4] = {box[0], box[1], box[2], 0.0f};
-        const float bmax_a[4] = {box[3], box[4], box[5], 0.0f};
-        const float32x4_t vbmin = vld1q_f32(bmin_a);
-        const float32x4_t vbmax = vld1q_f32(bmax_a);
-#endif
-        while (node_va) {
-            uint32_t obj_va, next_va;
-            std::memcpy(&next_va, base + node_va, 4);
-            std::memcpy(&obj_va, base + node_va + 8, 4);
-            x86_prefetch_list(base, node_va, 8, 0xB0, 0x54);  // the next object, a cache miss of its own otherwise
-            uint32_t seen, flags;
-            std::memcpy(&seen, base + obj_va + 0xB0, 4);
-            if (seen != frame_id) {
-                std::memcpy(&flags, base + obj_va + 0xAC, 4);
-                if ((flags & 0x102u) == 0x102u) {
-                    bool overlap;
-#if defined(__aarch64__)
-                    const float* op = reinterpret_cast<const float*>(base + obj_va + 0x54);
-                    const float32x4_t omin = vld1q_f32(op + 0);
-                    const float32x4_t omax = vld1q_f32(op + 3);
-                    const float32x4_t hi = vminq_f32(omax, vbmax);
-                    const float32x4_t lo = vmaxq_f32(omin, vbmin);
-                    // lane 3: min(omax[3], 0) >= max(omin[3], 0) could fail if omax[3]<0, so mask lane 3 to true
-                    uint32x4_t ok = vcgeq_f32(hi, lo);
-                    ok = vsetq_lane_u32(0xFFFFFFFFu, ok, 3);
-                    overlap = vminvq_u32(ok) != 0;
+    float32x4_t lo, hi;
 #else
-                    float ob[6];
-                    std::memcpy(ob, base + obj_va + 0x54, sizeof(ob));
-                    overlap = (std::min(ob[3], box[3]) >= std::max(ob[0], box[0])) &&
-                              (std::min(ob[4], box[4]) >= std::max(ob[1], box[1])) &&
-                              (std::min(ob[5], box[5]) >= std::max(ob[2], box[2]));
+    float box[6];
 #endif
-                    if (overlap) {
-                        uint32_t list_va, cnt;
-                        std::memcpy(&list_va, base + this_va + 4, 4);
-                        std::memcpy(&cnt, base + list_va + 0x8004, 4);
-                        std::memcpy(base + list_va + cnt * 4 + 4, &obj_va, 4);
-                        cnt++;
-                        std::memcpy(base + list_va + 0x8004, &cnt, 4);
-                        std::memcpy(base + obj_va + 0xB0, &frame_id, 4);
-                    }
+    explicit CullBounds(const uint8_t* src) {
+#if defined(__aarch64__)
+        float box[6];
+        std::memcpy(box, src, sizeof(box));
+        lo = float32x4_t{box[0], box[1], box[2], 0.0f};
+        hi = float32x4_t{box[3], box[4], box[5], 0.0f};
+#else
+        std::memcpy(box, src, sizeof(box));
+#endif
+    }
+};
+
+inline void CullList(uint8_t* base, uint32_t this_va, uint32_t node_va, uint32_t frame_id, const CullBounds& bounds) {
+    while (node_va) {
+        uint32_t obj_va, next_va;
+        std::memcpy(&next_va, base + node_va, 4);
+        std::memcpy(&obj_va, base + node_va + 8, 4);
+        x86_prefetch_list(base, node_va, 8, 0xB0, 0x54);  // the next object, a cache miss of its own otherwise
+        uint32_t seen, flags;
+        std::memcpy(&seen, base + obj_va + 0xB0, 4);
+        if (seen != frame_id) {
+            std::memcpy(&flags, base + obj_va + 0xAC, 4);
+            if ((flags & 0x102u) == 0x102u) {
+                bool overlap;
+#if defined(__aarch64__)
+                const float* op = reinterpret_cast<const float*>(base + obj_va + 0x54);
+                const float32x4_t omin = vld1q_f32(op + 0);
+                const float32x4_t omax = vld1q_f32(op + 3);
+                const float32x4_t hi = vminq_f32(omax, bounds.hi);
+                const float32x4_t lo = vmaxq_f32(omin, bounds.lo);
+                // lane 3: min(omax[3], 0) >= max(omin[3], 0) could fail if omax[3]<0, so mask lane 3 to true
+                uint32x4_t ok = vcgeq_f32(hi, lo);
+                ok = vsetq_lane_u32(0xFFFFFFFFu, ok, 3);
+                overlap = vminvq_u32(ok) != 0;
+#else
+                float ob[6];
+                std::memcpy(ob, base + obj_va + 0x54, sizeof(ob));
+                overlap = (std::min(ob[3], bounds.box[3]) >= std::max(ob[0], bounds.box[0])) &&
+                          (std::min(ob[4], bounds.box[4]) >= std::max(ob[1], bounds.box[1])) &&
+                          (std::min(ob[5], bounds.box[5]) >= std::max(ob[2], bounds.box[2]));
+#endif
+                if (overlap) {
+                    uint32_t list_va, cnt;
+                    std::memcpy(&list_va, base + this_va + 4, 4);
+                    std::memcpy(&cnt, base + list_va + 0x8004, 4);
+                    std::memcpy(base + list_va + cnt * 4 + 4, &obj_va, 4);
+                    cnt++;
+                    std::memcpy(base + list_va + 0x8004, &cnt, 4);
+                    std::memcpy(base + obj_va + 0xB0, &frame_id, 4);
                 }
             }
-            node_va = next_va;
+        }
+        node_va = next_va;
+    }
+}
+}  // namespace
+
+// 0x00049C70: linked-list AABB overlap culler (__thiscall, ret 8).
+extern "C" __attribute__((used)) void sub_00049C70(X86Context& ctx, uint8_t* base) {
+    const uint32_t node = X86_MEM32(ctx.esp + 8);
+    if (node) CullList(base, ctx.ecx, node, X86_MEM32(0x3134AC), CullBounds(base + X86_MEM32(ctx.esp + 4)));
+    ctx.esp += 12;
+}
+
+// 0x0004A6C0: visit the cells of a spatial query in row order. The Morton index wraps,
+// so mark every cell (including empty ones) once and every accepted object once.
+extern "C" __attribute__((used)) void sub_0004A6C0(X86Context& ctx, uint8_t* base) {
+    const uint32_t rect = X86_MEM32(ctx.esp + 8);
+    const uint32_t mark = ++X86_MEM32(0x3134AC);
+    const int32_t x0 = int32_t(X86_MEM32(rect)), y0 = int32_t(X86_MEM32(rect + 4));
+    const int32_t x1 = int32_t(X86_MEM32(rect + 8)), y1 = int32_t(X86_MEM32(rect + 12));
+    if (x0 < x1 && y0 < y1) {
+        const uint32_t grid = ctx.ecx;
+        const uint32_t heads = X86_MEM32(grid + 8), stamps = X86_MEM32(grid + 12);
+        const uint32_t mx = X86_MEM32(grid + 16), my = X86_MEM32(grid + 20), mask = X86_MEM32(grid + 24);
+        const CullBounds bounds(base + X86_MEM32(ctx.esp + 4));
+        auto spread = [&](uint32_t v) { return uint32_t(X86_MEM16(0x3134B0u + v * 2)); };
+        for (int32_t y = y0; y < y1; ++y) {
+            const uint32_t row = spread(uint32_t(y) & my) << 1;
+            for (int32_t x = x0; x < x1; ++x) {
+                const uint32_t offset = ((row | spread(uint32_t(x) & mx)) & mask) * 4;
+                ctx.edx = stamps + offset;
+                if (X86_MEM32(stamps + offset) == mark) continue;
+                X86_MEM32(stamps + offset) = mark;
+                ctx.edx = heads;
+                const uint32_t node = X86_MEM32(heads + offset);
+                if (node) CullList(base, grid, node, mark, bounds);
+            }
         }
     }
+    ctx.eax = uint32_t(y1);
     ctx.esp += 12;
 }
 

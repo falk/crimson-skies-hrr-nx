@@ -152,6 +152,12 @@ int main(int argc, char** argv) {
     app::Load();
     if (app::kGame.init) app::kGame.init();
 
+    // The title truncates this Z: file on boot, then seeks on the same handle to save and
+    // reload a 14 MiB mission arena plus its header. Persistent saves live on U:.
+    kernel::g_scratch_capacity = [](const char* name) -> size_t {
+        return std::strcmp(name, "Z:\\checkpoint.dat") == 0 ? 15u << 20 : 0;
+    };
+
     std::vector<uint8_t> xbe = ReadFile(game + "/" + IMAGE_XBE);
     if (xbe.empty()) {
         Fail("No game found: put default.xbe and the game's folders in sdmc:/switch/crimsonskies/game.");

@@ -31,9 +31,10 @@ inline void MarkVsc(uint32_t reg, uint32_t count = 1) {
 inline uint64_t g_vsc_applied = kVscAll;
 inline bool g_vsc_applied_tracked = false;
 
-// the fixed function state (transforms, material, lights, light_enable, screen space offset, zscale) written since the
-// render thread was last sent it, set by the same Direct3D layer
-inline bool g_ff_dirty = true;
+// FixedFunctionRanges in capture order. Bits 0..6 are the XDK's view, projection, texture 0..3, world 0.
+constexpr uint32_t kFfMaterial = 1u << 7, kFfLight0 = 1u << 8, kFfControl = 1u << 16;
+constexpr uint32_t kFfAll = (kFfControl << 1) - 1;
+inline uint32_t g_ff_dirty = kFfAll;
 
 // HLE-managed state outside SyncDeferred (complex rs[kRsComplexFirst..], tss[s][kTssBumpEnvMat00..], psc, viewport,
 // scissors, index_buffer/index_data/base_vertex/vs_handle): set by the same Direct3D layer (g_simple_tracked)
@@ -58,7 +59,7 @@ inline bool InUpRing(uint32_t va) {
 inline void MarkAllSimple() {
     g_simple_dirty = {~0ull, ~0ull};
     g_vsc_dirty = kVscAll;
-    g_ff_dirty = true;
+    g_ff_dirty = kFfAll;
     g_complex_rs_dirty = 0xFFFFu;
     g_tss_ext_dirty = 0xFu;
     g_psc_dirty = 0x1Fu;

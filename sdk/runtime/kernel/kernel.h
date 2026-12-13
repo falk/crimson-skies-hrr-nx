@@ -258,5 +258,7 @@ extern uint32_t g_launch_data_page_va;
 extern void (*g_on_open)(const char* name);
 // when set, the Xbox path of a file to open instead, or null for the file itself (a title setting that swaps a film)
 extern const char* (*g_redirect_file)(const char* name);
+// Maximum in-memory size for a newly truncated, single-handle scratch file. Zero uses ordinary I/O.
+extern size_t (*g_scratch_capacity)(const char* name);
 
 }  // namespace kernel

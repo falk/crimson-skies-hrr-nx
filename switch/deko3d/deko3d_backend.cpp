@@ -372,16 +372,33 @@ constexpr uint32_t kSigSampleBytes = 64;
 
 // A change check of n bytes: four CRC32C streams over interleaved 8 byte words, the A57 retiring one crc32cx a cycle
 // while gpu::Hash's chain of 128 bit multiplies takes several per 16 bytes (it ran over every texture every frame)
-uint64_t Sig(const uint8_t* p, size_t n, uint64_t seed) {
+// Inline so the 348-byte pixel key and 64-byte texture samples specialize to fixed sizes.
+inline __attribute__((always_inline)) uint64_t Sig(const uint8_t* p, size_t n, uint64_t seed) {
     uint32_t a = uint32_t(seed), b = uint32_t(seed >> 32), c = ~a, d = ~b;
     size_t i = 0;
     for (; i + 32 <= n; i += 32) {
-        uint64_t w[4];
-        std::memcpy(w, p + i, 32);
-        a = __crc32cd(a, w[0]);
-        b = __crc32cd(b, w[1]);
-        c = __crc32cd(c, w[2]);
-        d = __crc32cd(d, w[3]);
+        // Separate loads keep the four words in general registers on devkitA64.
+        uint64_t w0, w1, w2, w3;
+        std::memcpy(&w0, p + i, 8);
+        std::memcpy(&w1, p + i + 8, 8);
+        std::memcpy(&w2, p + i + 16, 8);
+        std::memcpy(&w3, p + i + 24, 8);
+        a = __crc32cd(a, w0);
+        b = __crc32cd(b, w1);
+        c = __crc32cd(c, w2);
+        d = __crc32cd(d, w3);
+    }
+    // The entire tail belongs to stream A, in little-endian byte order.
+    for (; i + 8 <= n; i += 8) {
+        uint64_t w;
+        std::memcpy(&w, p + i, 8);
+        a = __crc32cd(a, w);
+    }
+    if (i + 4 <= n) {
+        uint32_t w;
+        std::memcpy(&w, p + i, 4);
+        a = __crc32cw(a, w);
+        i += 4;
     }
     for (; i < n; i++) a = __crc32cb(a, p[i]);
     a = __crc32cw(a, uint32_t(n));
@@ -1071,6 +1088,7 @@ private:
     // CPU copies of the last constants pushed to the GPU
     std::array<std::array<float, 4>, 192> last_vc_{};
     DrawConstants last_dc_{};
+    std::array<uint32_t, 18> last_pc_{};  // packed colors corresponding to last_dc_.pc
     // the vertex constants and the draw constants live in one buffer each for the renderer's life; a draw pushes the
     // 16 byte registers that changed inline (pipelined: earlier draws keep the old values, after deko9's PushConstants)
     Mem vc_ubo_, dc_ubo_;
@@ -1095,29 +1113,40 @@ private:
     static constexpr uint32_t kUnitTcCacheSize = 1024;
     struct UnitTcSlot {
         const uint8_t* src = nullptr;
-        uint32_t vcount = 0;
-        uint16_t regs = 0;
-        uint8_t val = 0;
-        uint8_t valid = 0;
+        uint64_t epoch = 0, offsets = 0;
+        uint32_t stride = 0;
+        uint16_t vcount = 0;
+        uint8_t fields = 0;
+        bool val = false;
     };
     std::array<UnitTcSlot, kUnitTcCacheSize> unit_tc_cache_{};
-    uint64_t unit_tc_epoch_ = ~0ull;
     bool UnitTexcoordsCached(const Assembled& a) {
         if (!a.vertices.empty() || !a.vertex_count || a.vertex_count > 4096 || a.buffer_count != 1 || !a.buffers[0].va ||
             InUpRing(a.buffers[0].va))
             return UnitTexcoords(a);
-        const uint64_t ep = DirtyEpochCounter();
-        if (ep != unit_tc_epoch_) {
-            unit_tc_cache_.fill({});
-            unit_tc_epoch_ = ep;
+        // Only float2 fields affect the test. The same buffer can be bound under
+        // different declarations, even with the same set of registers enabled.
+        const auto& vb = a.buffers[0];
+        if (!vb.src || !vb.stride || uint64_t(a.vertex_count) * vb.stride > vb.bytes) return false;
+        uint64_t offsets = 0;
+        uint8_t fields = 0;
+        for (uint32_t bits = a.regs; bits; bits &= bits - 1) {
+            const auto& e = a.elements[std::countr_zero(bits)];
+            if (e.format != 16) continue;
+            if (fields == 4) return UnitTexcoords(a);
+            offsets = (offsets << 16) | e.offset;
+            ++fields;
         }
-        const uint8_t* src = a.buffers[0].src;
-        uint32_t idx = uint32_t(((uintptr_t(src) * 11400714819323198485ull) ^ (uint64_t(a.vertex_count) << 16) ^ a.regs) >> 54) &
-                       (kUnitTcCacheSize - 1);
+        if (!fields) return false;
+        // Compare the epoch in the slot instead of clearing the table on every resource lock.
+        const uint64_t ep = DirtyEpochCounter();
+        const uint64_t key = uintptr_t(vb.src) ^ (uint64_t(a.vertex_count) << 16) ^ offsets ^ vb.stride;
+        const uint32_t idx = uint32_t((key * 11400714819323198485ull) >> (64 - std::countr_zero(kUnitTcCacheSize)));
         UnitTcSlot& sl = unit_tc_cache_[idx];
-        if (sl.valid && sl.src == src && sl.vcount == a.vertex_count && sl.regs == a.regs) return sl.val != 0;
-        bool res = UnitTexcoords(a);
-        sl = {src, a.vertex_count, a.regs, uint8_t(res), 1};
+        if (sl.src == vb.src && sl.epoch == ep && sl.vcount == a.vertex_count && sl.stride == vb.stride &&
+            sl.fields == fields && sl.offsets == offsets) return sl.val;
+        const bool res = UnitTexcoords(a);
+        sl = {vb.src, ep, offsets, vb.stride, uint16_t(a.vertex_count), fields, res};
         return res;
     }
     void ClearVbCache() {
@@ -2498,12 +2527,11 @@ void DekoBackend::SetConstants(const State& s, const DrawShaders& sh, const Stag
     g_vsc_applied = 0;
     DrawConstants c;
     const bool full_dc = sh.fixed_transform || !consts_valid_;
-    if (full_dc) {
-        std::memset(&c, 0, sizeof(c));
-    } else {
-        std::memset(&c, 0, offsetof(DrawConstants, wvp));
-        std::memset(&c.spread, 0, sizeof(c.spread));
-    }
+    constexpr uint32_t pc_at = offsetof(DrawConstants, pc), after_pc = offsetof(DrawConstants, tfactor);
+    const uint32_t end = full_dc ? sizeof(c) : offsetof(DrawConstants, wvp);
+    std::memset(&c, 0, pc_at);
+    std::memset(reinterpret_cast<uint8_t*>(&c) + after_pc, 0, end - after_pc);
+    if (!full_dc) std::memset(&c.spread, 0, sizeof(c.spread));
     c.surf[0] = float(gw);
     c.surf[1] = float(gh);
     c.surf[2] = 1.0f / s.zscale;
@@ -2528,12 +2556,23 @@ void DekoBackend::SetConstants(const State& s, const DrawShaders& sh, const Stag
             c.fog[3] = float(s.rs[kRsFogTableMode]);
         }
     }
-    for (int i = 0; i < 8; i++) {
-        Color(Simple(s, kMPsConstant0 + i * 4), c.pc[i * 2]);
-        Color(Simple(s, kMPsConstant1 + i * 4), c.pc[i * 2 + 1]);
+    // Only the programmable pixel path reads pc. Keep the last uploaded colors across
+    // fixed-function draws, including any changes made while there was no pixel shader.
+    static_assert(kMPsConstant1 == kMPsConstant0 + 32 && kMPsFinalConstant1 == kMPsFinalConstant0 + 4);
+    const auto* colors = &s.simple[kMPsConstant0 / 4];
+    const auto* final_colors = &s.simple[kMPsFinalConstant0 / 4];
+    const bool update_pc = !consts_valid_ || (s.ps && (std::memcmp(last_pc_.data(), colors, 64) ||
+                                                      std::memcmp(last_pc_.data() + 16, final_colors, 8)));
+    if (update_pc) {
+        std::memcpy(last_pc_.data(), colors, 64);
+        std::memcpy(last_pc_.data() + 16, final_colors, 8);
+        for (int i = 0; i < 8; i++) {
+            Color(colors[i], c.pc[i * 2]);
+            Color(colors[8 + i], c.pc[i * 2 + 1]);
+        }
+        Color(final_colors[0], c.pc[16]);
+        Color(final_colors[1], c.pc[17]);
     }
-    Color(Simple(s, kMPsFinalConstant0), c.pc[16]);
-    Color(Simple(s, kMPsFinalConstant1), c.pc[17]);
     Color(s.rs[kRsTextureFactor], c.tfactor);
     for (int i = 0; i < 4; i++) {
         if (st.has[i]) {
@@ -2590,11 +2629,14 @@ void DekoBackend::SetConstants(const State& s, const DrawShaders& sh, const Stag
         for (int i = 0; i < 8; i++)
             if ((sh.fk.types >> (i * 2)) & 3) LightToView(s.lights[size_t(i)], vm, c.lt[i]);
     }
-    if (full_dc) {
-        PushChanged(dc_ubo_, &last_dc_, &c, sizeof(c));
+    if (update_pc) {
+        PushRange(dc_ubo_, &last_dc_, &c, 0, end);
     } else {
+        PushRange(dc_ubo_, &last_dc_, &c, 0, pc_at);
+        PushRange(dc_ubo_, &last_dc_, &c, after_pc, end - after_pc);
+    }
+    if (!full_dc) {
         // skip the 1.5 KiB fixed-function block (wvp, wv, wvn, tm, mat, amb, lt) on programmable/2D draws
-        PushRange(dc_ubo_, &last_dc_, &c, 0, uint32_t(offsetof(DrawConstants, wvp)));
         PushRange(dc_ubo_, &last_dc_, &c, uint32_t(offsetof(DrawConstants, spread)), sizeof(c.spread));
         PushRange(dc_ubo_, &last_dc_, &c, uint32_t(offsetof(DrawConstants, hud)), sizeof(c.hud));
     }

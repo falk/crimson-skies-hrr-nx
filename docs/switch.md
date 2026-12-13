@@ -24,3 +24,9 @@ Edit `/switch/crimsonskies/settings.toml` before launch. The game uses these def
 - **No vibration** — Check **Vibration** in Settings. Switch Lite needs an external controller with rumble.
 - **Reporting a crash** — Include the mission, what happened, and the latest log from
   `/switch/crimsonskies/logs/`. Atmosphère saves crash reports in `/atmosphere/crash_reports/`.
+
+## Mission checkpoints
+
+The game saves a 14 MiB mission snapshot to `Z:\checkpoint.dat` during loading. The Switch build reserves
+up to 15 MiB of RAM for that file and serves restarts through the same handle. It falls back to SD if the
+allocation fails or the snapshot outgrows the buffer. Persistent saves on `U:` still use the SD card.

@@ -355,7 +355,7 @@ bool g_own_constants = false;  // D3DSCM_NORESERVEDCONSTANTS: c-38 and c-37 are 
 void UpdateViewportConstants() {
     auto& v = g_state.viewport;
     g_state.zscale = ZScale(g_state.zs);
-    gpu::g_ff_dirty = true;  // zscale, and the screen space offset of SetScreenSpaceOffset
+    gpu::g_ff_dirty |= gpu::kFfControl;  // zscale and the screen space offset
     float hw = v.w * 0.5f, hh = v.h * 0.5f;
     if (!g_own_constants) {
         g_state.vsc[58] = {hw, -hh, (v.max_z - v.min_z) * g_state.zscale, 0};
@@ -989,14 +989,14 @@ HLE_STDCALL(D3DDevice_SetTransform, 2) {
     std::memcpy(HostPtr(kDevice + kDevTransforms + t * 64), HostPtr(a[1]), 64);
     uint32_t pc = t < 2 ? t + 2 : t < 6 ? t + 14 : t + 250;
     std::memcpy(g_state.transforms[pc].data(), HostPtr(a[1]), 64);
-    gpu::g_ff_dirty = true;
+    if (t <= 6) gpu::g_ff_dirty |= 1u << t;  // only world 0 is consumed
     return 0;
 }
 
 HLE_STDCALL(D3DDevice_SetMaterial, 1) {
     FlushImmediate();
     std::memcpy(g_state.material.data(), HostPtr(a[0]), 17 * 4);
-    gpu::g_ff_dirty = true;
+    gpu::g_ff_dirty |= gpu::kFfMaterial;
     return 0;
 }
 
@@ -1006,7 +1006,7 @@ HLE_WRAP(D3DDevice_SetLight, 2) {
     uint32_t i = a[0], l = a[1];
     if (i < 8 && l) {
         std::memcpy(g_state.lights[i].data(), HostPtr(l), 26 * 4);
-        gpu::g_ff_dirty = true;
+        gpu::g_ff_dirty |= gpu::kFfLight0 << i;
     }
 }
 HLE_WRAP(D3DDevice_LightEnable, 2) {
@@ -1014,7 +1014,7 @@ HLE_WRAP(D3DDevice_LightEnable, 2) {
     uint32_t i = a[0], on = a[1];
     if (i < 8) {
         g_state.light_enable = on ? g_state.light_enable | 1u << i : g_state.light_enable & ~(1u << i);
-        gpu::g_ff_dirty = true;
+        gpu::g_ff_dirty |= gpu::kFfControl;
     }
 }
 

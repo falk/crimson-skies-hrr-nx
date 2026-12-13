@@ -203,12 +203,13 @@ std::vector<Range> StateRanges() {
 // the fixed function state, compared only when the Direct3D layer says it changed (g_ff_dirty) or does not track it
 std::vector<Range> FixedFunctionRanges() {
     static const State s;
-    return {
-        {At(s, &s.transforms[2]), 2 * sizeof(s.transforms[0])},
-        {At(s, &s.transforms[16]), 4 * sizeof(s.transforms[0])},
-        {At(s, &s.transforms[256]), sizeof(s.transforms[0])},
-        {At(s, &s.material), sizeof(State) - At(s, &s.material)},
-    };
+    std::vector<Range> ranges;
+    for (int i : {2, 3, 16, 17, 18, 19, 256})
+        ranges.push_back({At(s, &s.transforms[i]), sizeof(s.transforms[i])});
+    ranges.push_back({At(s, &s.material), sizeof(s.material)});
+    for (const auto& light : s.lights) ranges.push_back({At(s, &light), sizeof(light)});
+    ranges.push_back({At(s, &s.light_enable), sizeof(State) - At(s, &s.light_enable)});
+    return ranges;
 }
 
 // equal 64-byte block, inline NEON/SSE
@@ -712,6 +713,14 @@ private:
             return;
         }
         const uint32_t base_off = uint32_t(At(s, &s.simple));
+#ifdef __SWITCH__
+        // MakePixelKey reads these combiners from the shader definition. Only omit
+        // whole pieces with no other consumers. Alpha outputs share a piece with
+        // colors, and compare mode shares one with visibility reports.
+        constexpr auto piece = [](uint32_t method) { return 1ull << ((method / 64) % 64); };
+        g_simple_dirty[0] &= ~(piece(kMPsAlphaInputs) | piece(kMPsFinalAbcd) | piece(kMPsRgbInputs));
+        g_simple_dirty[1] &= ~piece(kMPsRgbOutputs);
+#endif
         for (size_t w = 0; w < g_simple_dirty.size(); w++) {
             for (uint64_t bits = g_simple_dirty[w]; bits; bits &= bits - 1) {
                 size_t chunk = w * 64 + size_t(std::countr_zero(bits));
@@ -729,9 +738,11 @@ private:
             return;
         }
         const uint32_t base_off = uint32_t(At(s, &s.vsc));
-        for (uint64_t bits = g_vsc_dirty; bits; bits &= bits - 1) {
-            size_t chunk = size_t(std::countr_zero(bits));
-            cur_->bytes.append_delta(base_off + uint32_t(chunk * 64), &s.vsc[chunk * 4], 64);
+        for (uint64_t bits = g_vsc_dirty & kVscAll; bits;) {
+            const uint32_t first = std::countr_zero(bits);
+            const uint32_t count = std::countr_one(bits >> first);
+            cur_->bytes.append_delta(base_off + first * 64, &s.vsc[first * 4], count * 64);
+            bits &= ~0ull << (first + count);
         }
         g_vsc_dirty = 0;
     }
@@ -768,7 +779,12 @@ private:
             send_ranges(g_deferred_dirty, deferred_ranges_);
             send_chunks(g_complex_rs_dirty, complex_rs_range_);
             send_ranges(g_tss_ext_dirty, tss_ext_ranges_);
+#ifdef __SWITCH__
+            // ApplyPixelConstants already wrote the packed colors sent by SendSimple.
+            g_psc_dirty = 0;
+#else
             send_chunks(g_psc_dirty, psc_range_);
+#endif
             if (g_misc_state_dirty) {
                 for (size_t i = 0; i < misc_ranges_.size(); i++)  // the input range first, then viewport and scissors
                     if (g_misc_state_dirty & (i ? kMiscView : kMiscInput)) DeltaRange(misc_ranges_[i], now);
@@ -777,10 +793,9 @@ private:
         } else {
             for (const Range& r : ranges_) DeltaRange(r, now);
         }
-        if (g_ff_dirty || !g_simple_tracked) {
-            for (const Range& r : ff_ranges_) DeltaRange(r, now);
-            g_ff_dirty = false;
-        }
+        for (uint32_t bits = g_simple_tracked ? g_ff_dirty : kFfAll; bits; bits &= bits - 1)
+            DeltaRange(ff_ranges_[std::countr_zero(bits)], now);
+        g_ff_dirty = 0;
         std::array<uint32_t, 4> textures;
         for (size_t i = 0; i < 4; i++) textures[i] = s.textures[i] ? HeaderCached(s.textures[i], slot_tex_[i], true) : 0u;
         if (textures != sent_.textures) EmitField(&sent_.textures, &textures, sizeof(textures));

@@ -10,6 +10,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -36,6 +37,7 @@ namespace kernel {
 
 void (*g_on_open)(const char* name) = nullptr;
 const char* (*g_redirect_file)(const char* name) = nullptr;
+size_t (*g_scratch_capacity)(const char* name) = nullptr;
 
 namespace {
 
@@ -208,6 +210,32 @@ struct Stream {
     }
 };
 
+// A freshly truncated file with a single writer can keep its entire contents in
+// memory. Only expose bytes written by the title or zeroed by a seek past EOF.
+struct Scratch {
+    std::unique_ptr<uint8_t[]> data;
+    size_t capacity = 0, size = 0;
+    explicit operator bool() const { return bool(data); }
+
+    void Resize(size_t end) {
+        if (end > size) std::memset(data.get() + size, 0, end - size);
+        size = end;
+    }
+    bool Write(uint64_t pos, const void* src, size_t len) {
+        if (pos > capacity || len > capacity - pos) return false;
+        if (pos > size) Resize(size_t(pos));
+        std::memcpy(data.get() + pos, src, len);
+        size = std::max(size, size_t(pos) + len);
+        return true;
+    }
+    size_t Read(uint64_t pos, void* dst, size_t len) const {
+        if (pos >= size) return 0;
+        len = std::min(len, size - size_t(pos));
+        std::memcpy(dst, data.get() + pos, len);
+        return len;
+    }
+};
+
 // the file objects alive, for the log when an open fails
 struct File;
 std::mutex g_files_lock;
@@ -231,14 +259,18 @@ struct File : Object {
     std::shared_ptr<Stream> stream;  // fp is this shared read only stream's (it closes the file)
     std::vector<uint8_t> gather;     // writes not on the host yet, from gather_at; under Io()
     uint64_t gather_at = 0;
+    Scratch scratch;  // under Io(), mutually exclusive with gather
     std::mutex& Io() { return stream ? stream->io : io; }
-    // the gathered writes to the host, before anything that reads, sizes, renames or closes the file; under Io()
+    // Under Io(). Materialize a scratch file on explicit flush, rename, overflow or close.
     bool FlushWrites() {
-        if (gather.empty()) return true;
-        bool ok = fseeko(fp, off_t(gather_at), SEEK_SET) == 0 &&
-                  std::fwrite(gather.data(), 1, gather.size(), fp) == gather.size();
+        if (!scratch && gather.empty()) return true;
+        const size_t bytes = scratch ? scratch.size : gather.size();
+        const auto* data = scratch ? scratch.data.get() : gather.data();
+        const off_t offset = scratch ? 0 : off_t(gather_at);
+        bool ok = fseeko(fp, offset, SEEK_SET) == 0 && std::fwrite(data, 1, bytes, fp) == bytes;
         g_fs_requests++;
-        if (!ok) LOGE("files: %zu bytes of %s not written", gather.size(), host.string().c_str());
+        if (!ok) LOGE("files: %zu bytes of %s not written", bytes, host.string().c_str());
+        if (ok && scratch) scratch = {};
         gather.clear();
         return ok;
     }
@@ -746,6 +778,13 @@ KERNEL_EXPORT(190, NtCreateFile, 9) {
     f->fp = fp;
     f->stream = stream;
     f->writable = std::string(mode) != "rb";
+    if (g_scratch_capacity && std::strcmp(mode, "w+b") == 0) {
+        const size_t cap = g_scratch_capacity(f->xbox.c_str());
+        if (cap) {
+            f->scratch.data.reset(new (std::nothrow) uint8_t[cap]);
+            f->scratch.capacity = cap;
+        }
+    }
     f->cdrom = t.cdrom;
     f->delete_on_close = options & 0x1000;  // FILE_DELETE_ON_CLOSE
     W32(handle_out, NewHandle(f));
@@ -823,6 +862,10 @@ static size_t CachedRead(Stream& s, uint64_t pos, void* dst, size_t len) {
 // a write: gathered when small and following the gathered ones, else (and when the gather is full) to the host;
 // caller holds the file's lock
 static size_t Write(File& f, uint64_t pos, const void* src, size_t len) {
+    if (f.scratch) {
+        if (f.scratch.Write(pos, src, len)) return len;
+        if (!f.FlushWrites()) return 0;
+    }
     if (len < kSmallTransfer) {
         if (!f.gather.empty() && (pos != f.gather_at + f.gather.size() || f.gather.size() + len > kWriteGather))
             if (!f.FlushWrites()) return 0;
@@ -847,7 +890,8 @@ static uint32_t Transfer(const Args& a, bool write, uint32_t pages) {
     std::lock_guard<std::mutex> lock(f->Io());
     uint64_t pos = Offset(*f, off);
     g_transfers++;
-    if (f->fp && !write && !f->FlushWrites()) return Finish(*f, 0xC0000185, 0, event, apc, apc_ctx, iosb);  // I/O error
+    if (f->fp && !write && !f->scratch && !f->FlushWrites())
+        return Finish(*f, 0xC0000185, 0, event, apc, apc_ctx, iosb);  // I/O error
     uint32_t n = 0;
     while (n < len) {
         uint32_t at = pages ? R32(pages + n / 0x1000 * 8) + n % 0x1000 : buf + n;
@@ -857,6 +901,8 @@ static uint32_t Transfer(const Args& a, bool write, uint32_t pages) {
             done = MountedDisc()->Read(*f->entry, pos + n, HostPtr(at), chunk);
         } else if (write) {
             done = Write(*f, pos + n, HostPtr(at), chunk);
+        } else if (f->scratch) {
+            done = f->scratch.Read(pos + n, HostPtr(at), chunk);
         } else if (kCacheReads && f->stream && chunk < kSmallTransfer) {
             done = CachedRead(*f->stream, pos + n, HostPtr(at), chunk);
         } else {
@@ -891,8 +937,9 @@ KERNEL_EXPORT(211, NtQueryInformationFile, 5) {
     HostInfo host;
     if (!f->entry) {
         std::lock_guard<std::mutex> lock(f->Io());  // the flush moves a shared stream's position
-        f->FlushWrites();
+        if (!f->scratch) f->FlushWrites();
         host = Describe(f->host, f->fp);
+        if (f->scratch) host.size = f->scratch.size;
     }
     uint64_t size = f->dir ? 0 : f->entry ? f->entry->size : host.size;
     std::memset(HostPtr(out), 0, len);
@@ -944,7 +991,13 @@ KERNEL_EXPORT(226, NtSetInformationFile, 5) {
         case 20:  // end of file
             if (f->fp) {
                 std::lock_guard<std::mutex> lock(f->Io());
-                f->FlushWrites();
+                const uint64_t end = R64(in);
+                if (f->scratch && cls == 19 && end >= f->scratch.size) break;
+                if (f->scratch && end <= f->scratch.capacity) {
+                    f->scratch.Resize(size_t(end));
+                    break;
+                }
+                if (!f->FlushWrites()) return 0xC0000185;
                 uint64_t size = Describe(f->host, f->fp).size;
                 if (cls == 20 || R64(in) < size) {
 #ifdef _WIN32
@@ -970,7 +1023,7 @@ KERNEL_EXPORT(226, NtSetInformationFile, 5) {
             if (host.empty()) return kObjectPathNotFound;
             if (f->fp) {
                 std::lock_guard<std::mutex> lock(f->Io());
-                f->FlushWrites();
+                if (!f->FlushWrites()) return 0xC0000185;
                 std::fflush(f->fp);
             }
 #ifdef __SWITCH__
@@ -1133,7 +1186,10 @@ KERNEL_EXPORT(198, NtFlushBuffersFile, 2) {
     if (auto f = FileFromHandle(a[0]))
         if (f->fp && f->writable) {
             std::lock_guard<std::mutex> lock(f->Io());
-            f->FlushWrites();
+            if ((!f->scratch || f->scratch.size) && !f->FlushWrites()) {
+                IoStatus(a[1], 0xC0000185, 0);
+                return 0xC0000185;
+            }
             std::fflush(f->fp);
         }
     IoStatus(a[1], kSuccess, 0);
