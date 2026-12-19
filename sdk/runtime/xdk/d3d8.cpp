@@ -26,6 +26,9 @@
 #include "gpu/simple_dirty.h"
 #include "gpu/texture.h"
 #include "gpu/vertex.h"
+#ifdef __SWITCH__
+#include "movies_switch.h"
+#endif
 #include "xdk/d3d8.h"
 #include "xdk/hle.h"
 #include "xdk/layout.h"
@@ -1657,6 +1660,20 @@ void Walk(uint32_t end) {
 HLE_STDCALL(D3DDevice_DrawVerticesUP, 4) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     Walk(Dev(kDevPush));
+#ifdef __SWITCH__
+    // The movie player submits its picture at 0x71F48. Mark the draw itself
+    // since BinkClose can run before the render thread presents the last frame.
+    if (R32(ctx.esp) == 0x71F4D && a[1] == 4 && a[3] == sizeof(gpu::movies::Vertex)) {
+        gpu::movies::Vertex quad[4];
+        std::memcpy(quad, HostPtr(a[2]), sizeof(quad));
+        g_state.movie_aspect = gpu::movies::FitPicture(quad);
+        gpu::g_misc_state_dirty |= gpu::kMiscView;
+        DrawUp(a[0], 4, quad, sizeof(quad[0]));
+        g_state.movie_aspect = 0;
+        gpu::g_misc_state_dirty |= gpu::kMiscView;
+        return 0;
+    }
+#endif
     DrawUp(a[0], a[1], HostPtr(a[2]), a[3]);
     return 0;
 }

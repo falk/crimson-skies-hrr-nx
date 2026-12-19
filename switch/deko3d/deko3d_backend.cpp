@@ -999,6 +999,8 @@ private:
 
     Slot slots_[kFrames];
     uint64_t frame_ = 0;  // presents so far; the frame being recorded uses slot frame_ % kFrames
+    uint32_t movie_target_ = 0;  // full-screen movie and its subtitles, for this frame only
+    float movie_aspect_ = 0;
     std::atomic<uint64_t> done_through_{0};  // presents 0 .. done_through_ - 1 are drawn
     // WaitGpuFrame, from the title's thread: present n's fence, at n % 4 with n + 1 beside it
     std::mutex present_m_;
@@ -1403,6 +1405,7 @@ void DekoBackend::AddCmdMemory(void* user, DkCmdBuf cmd, size_t min) {
 // the slot of the frame about to be recorded: its previous use done, its memory free again
 void DekoBackend::BeginFrame() {
     scene_full_ = false;
+    movie_target_ = 0;
     ++draw_epoch_;
     ClearVbCache();
     vb_frame_epoch_ = DirtyEpochCounter();
@@ -2488,13 +2491,13 @@ void DekoBackend::SetPipelineState(const State& s, const Assembled& a, uint32_t 
 // apart). Draws across most of the width (backgrounds, fades, copies of the frame) and targets of other shapes are left
 // as they were. So is a draw that reads a rendered image: an effect laid over the scene (the boost shimmer's lens over
 // the plane, narrowed, slid toward the centre: a double image; upstream's d3d12.cpp HudFit, issue #8)
-static void HudFit(const Assembled& a, uint32_t gw, uint32_t gh, const bool rt[4], const TexInfo info[4], float hud[2]) {
+static void HudFit(const Assembled& a, uint32_t gw, uint32_t gh, const bool rt[4], const TexInfo info[4], float aspect, float hud[2]) {
     hud[0] = 1;
     hud[1] = 0;
     if (!a.pretransformed || !app::Get().fit_hud || gw * 3 != gh * 4) return;
     for (int i = 0; i < 4; i++)
         if (rt[i] && !info[i].shadow) return;
-    float k = (4.0f / 3.0f) / app::PresentAspect();
+    float k = (4.0f / 3.0f) / aspect;
     float w = float(gw);
     if (k > 0.999f || a.x_max - a.x_min >= 0.9f * w) return;
     float anchor = w / 2;
@@ -2994,7 +2997,13 @@ void DekoBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t c
     SurfaceSize(bound_rt_ ? s.rt : s.zs, gw, gh);
     SetPipelineState(s, a, prim);
     const auto tc = diag_ ? Clock::now() : Clock::time_point{};
-    HudFit(a, gw, gh, st.rt, st.info, hud_);
+    if (s.movie_aspect && bound_rt_ && a.x_min <= 1 && a.x_max >= float(gw) - 1) {
+        movie_target_ = bound_rt_->data;
+        movie_aspect_ = s.movie_aspect;
+    }
+    // Fit subtitles to the same viewport the movie will actually be shown in.
+    const bool movie = movie_target_ && bound_rt_ && bound_rt_->data == movie_target_;
+    HudFit(a, gw, gh, st.rt, st.info, movie ? movie_aspect_ : app::PresentAspect(), hud_);
     // 2D drawn into a full size target (HUD, text, menus, not effects reading a rendered image): its corners snapped to
     // host pixels, so the 1.5x scale leaves no edge on a half pixel (soft 1 pixel strokes); quads sharing an edge snap
     // it alike
@@ -3396,7 +3405,8 @@ void DekoBackend::Present(const Surface& front) {
     bound_rt_ = bound_ds_ = nullptr;
     DkScissor full{0, 0, disp_w_, disp_h_};
     dkCmdBufSetScissors(cmd_, 0, &full, 1);
-    float aspect = app::PresentAspect();
+    const bool movie = movie_target_ && t && t->data == movie_target_;
+    const float aspect = movie ? movie_aspect_ : app::PresentAspect();
     float vw = std::min(float(disp_w_), disp_h_ * aspect), vh = vw / aspect;
     // bars only when the picture leaves some: a full display is all written by the blit
     if (!t || uint32_t(vw) < disp_w_ || uint32_t(vh) < disp_h_) dkCmdBufClearColorFloat(cmd_, 0, DkColorMask_RGBA, 0, 0, 0, 1);

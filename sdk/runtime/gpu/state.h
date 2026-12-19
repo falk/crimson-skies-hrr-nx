@@ -178,6 +178,9 @@ struct State {
     Surface rt, zs;
     uint32_t scissor_count = 0;
     std::array<uint32_t, 4 * 8> scissors{};
+#ifdef __SWITCH__
+    float movie_aspect = 0;  // queued with the view state for this draw
+#endif
     // fixed function
     std::array<std::array<float, 16>, 512> transforms{};  // by D3DTRANSFORMSTATETYPE
     std::array<float, 17> material{};

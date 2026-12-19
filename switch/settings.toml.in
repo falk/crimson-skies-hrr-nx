@@ -9,3 +9,17 @@ reads_sse = false
 at = 0x29FAA
 call = "Switch_MenuLoaded"
 reads_sse = false
+
+# The Bink audio and I/O workers share a core and priority with the movie player.
+# A zero-timeout retry can keep the lock owner off the CPU for hundreds of ms.
+# Give only this WaitForMultipleObjects call a 1 ms timeout (fourth argument,
+# before CALL pushes the return address). A signalled handle still wakes it at once.
+[[inline]]
+at = 0x246949
+code = "X86_MEM32(ctx.esp + 12) = 1;"
+
+# Immediately after the movie player's BinkWait, before it tests EAX.
+[[hook]]
+at = 0x7243D
+call = "Switch_BinkWait"
+reads_sse = false

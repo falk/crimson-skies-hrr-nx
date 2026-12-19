@@ -17,6 +17,13 @@ Edit `/switch/crimsonskies/settings.toml` before launch. The game uses these def
 | `hd_rumble` | true | Set to false to restore the original vibration balance. |
 | `crash_rumble` | true | Set to false for shorter impacts. |
 
+## Cutscenes
+
+The original movies play at about 30 fps. Widescreen cutscenes use the full screen width.
+A thin black strip can remain above and below pictures wider than 16:9. Full-height 4:3
+movies, including the map transitions and credits, have bars on the sides. The game draws
+subtitles separately so they stay visible.
+
 ## Troubleshooting
 
 - **Game won’t start** — Use application mode and check the [SD card layout](../README.md#install-and-play).
