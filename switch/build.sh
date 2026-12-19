@@ -35,6 +35,13 @@ if [ -n "$SAMPLE_PROF" ]; then
     echo "using sample PGO profile: $SAMPLE_PROF"
 fi
 GXX="$A64/bin/aarch64-none-elf-g++ -march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft $COMMON -O3 -flto=auto -fno-math-errno -fno-trapping-math -fexceptions"
+# Only explicit diagnostic builds log to SD. Release builds also ship with
+# symbols and may include the runtime sampler, so neither implies profiling.
+if [[ ${DEBUG:-0} == 1 ]]; then
+    GXX="$GXX -DDEBUG=1 -UNDEBUG"
+elif [[ ${PROF:-0} == 1 || ${PROFILE:-0} == 1 ]]; then
+    GXX="$GXX -DXBE_PROFILE=1"
+fi
 HOSTINC="-I$REPO/src/common -I$RT -I$GEN -I$H -I$H/compat -I$SW -I$DK -I$NX/include -I$TOML -DXBE_RAW_VERTICES=1
     -DXBE_RENDER_THREAD=1 -include $H/compat/windows.h -include $SW/compat.h"
 UAMINC="-I$UAM/src/source -I$UAM/src/mesa-imported"

@@ -11,7 +11,7 @@ jobs=${JOBS:-8}
 image=crimson-skies-builder
 docker build -t "$image" --build-arg JOBS="$jobs" -f docker/Dockerfile .
 mkdir -p out/switch
-docker run --rm --network none --user "$(id -u):$(id -g)" -e JOBS="$jobs" \
+docker run --rm --network none --user "$(id -u):$(id -g)" -e JOBS="$jobs" -e DEBUG -e PROFILE -e PROF \
     -v "$PWD/assets/default.xbe:/work/assets/default.xbe:ro" \
     -v "$PWD/config:/work/config:ro" -v "$PWD/src:/work/src:ro" \
     -v "$PWD/switch:/work/switch:ro" -v "$PWD/out/switch:/work/out/switch" \

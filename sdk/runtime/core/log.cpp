@@ -19,6 +19,9 @@ namespace logx {
 #ifdef NDEBUG
 static bool VerboseEnv() {
     const char* v = std::getenv("XBE_LOG");
+#if defined(__SWITCH__) && defined(XBE_PROFILE)
+    if (!v) return true;
+#endif
     return v && *v && *v != '0';
 }
 bool kVerbose = VerboseEnv();
@@ -66,6 +69,14 @@ void Init(const std::string& dir, const std::string& prefix, bool append) {
     std::lock_guard<std::mutex> lock(g_mutex);
 #ifdef NDEBUG
     kVerbose = VerboseEnv();
+#endif
+#ifdef __SWITCH__
+    // XBE_LOG controls verbosity, including nxlink. SD logging is separate.
+    const char* sd = std::getenv("XBE_SD_LOG");
+#if !defined(NDEBUG) || defined(XBE_PROFILE)
+    if (!sd) sd = "1";
+#endif
+    if (!sd || std::strcmp(sd, "1") != 0) return;
 #endif
     std::error_code ec;
     fs::create_directories(dir, ec);

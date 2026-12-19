@@ -57,7 +57,8 @@ triggers. **+** is Start and **−** is Back. Use Joy-Cons or a Pro Controller f
 
 Pause a mission and open **Settings**. Below Music, choose **Off** or **Phosphor** under **CRT Filter**.
 **CRT Strength** and **Color Grade** have independent sliders. Picture preferences save to
-`/switch/crimsonskies/settings.toml`. Saves live in `hdd/` and logs in `logs/` beside the NRO.
+`/switch/crimsonskies/settings.toml`. Saves live in `hdd/` beside the NRO. Release builds leave SD logging off by default.
+Debug and profile builds enable it. See [Switch troubleshooting](docs/switch.md#troubleshooting) for the build and runtime options.
 
 See [Switch settings and troubleshooting](docs/switch.md) or the [original PC instructions](docs/windows.md).
 

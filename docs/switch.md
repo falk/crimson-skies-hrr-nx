@@ -22,8 +22,11 @@ Edit `/switch/crimsonskies/settings.toml` before launch. The game uses these def
 - **Game won’t start** — Use application mode and check the [SD card layout](../README.md#install-and-play).
 - **Mission loads an older build** — Replace the NRO on the SD card even when testing over nxlink.
 - **No vibration** — Check **Vibration** in Settings. Switch Lite needs an external controller with rumble.
-- **Reporting a crash** — Include the mission, what happened, and the latest log from
-  `/switch/crimsonskies/logs/`. Atmosphère saves crash reports in `/atmosphere/crash_reports/`.
+- **Reporting a crash** — Include the mission and what happened. Use `nxlink -s` for live diagnostics.
+  Release builds write to `/switch/crimsonskies/logs/` only with `XBE_SD_LOG=1` in `env.txt`.
+  Set `DEBUG=1`, `PROFILE=1` or `PROF=1` when running `docker/build.sh` or `switch/build.sh` to enable SD logging automatically.
+  Set `XBE_SD_LOG=0` in `env.txt` to disable those logs. Using a saved PGO profile alone does not enable logging.
+  Set `XBE_LOG=1` for more detail. Atmosphère saves crash reports in `/atmosphere/crash_reports/`.
 
 ## Mission checkpoints
 

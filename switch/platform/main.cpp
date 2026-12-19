@@ -1,7 +1,7 @@
 // The Switch build: the recompiled game, the SDK kernel, D3D8 and DirectSound, drawn with deko3d.
 //
 // sdmc:/switch/crimsonskies/crimsonskies.nro, the game's files (default.xbe and its folders) in
-// sdmc:/switch/crimsonskies/game, saves in sdmc:/switch/crimsonskies/hdd, logs in sdmc:/switch/crimsonskies/logs.
+// sdmc:/switch/crimsonskies/game, saves in sdmc:/switch/crimsonskies/hdd.
 // Run from the homebrew menu (as an application: hold R over a game), or with nxlink -s crimsonskies.nro [NAME=value]:
 // the log then streams back over nxlink. NAME=value arguments, and lines of env.txt beside the nro, go into the
 // environment before boot.
@@ -164,7 +164,7 @@ int main(int argc, char** argv) {
         return 1;
     }
     if (!kernel::Boot(std::move(xbe), IMAGE_XBE, game, root + "/hdd")) {
-        Fail("The game failed to start, see sdmc:/switch/crimsonskies/logs.");
+        Fail("The game failed to start. Check the game files and launch in application mode.");
         return 1;
     }
 
