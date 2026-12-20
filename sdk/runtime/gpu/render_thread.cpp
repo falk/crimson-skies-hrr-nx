@@ -128,7 +128,7 @@ constexpr uint32_t kHeaderRing = 1u << 20;  // guest memory for header copies; a
 
 enum class WaitFor : uint8_t { ReadBack, Resource, Fence, Flush, Copy, Frame, Count };
 
-enum class Op : uint8_t { State, Draw, Clear, Copy, Present, Sync, RecordLate, Flush, Gamma, ClearReport, GetReport };
+enum class Op : uint8_t { Draw, Clear, Copy, Present, Sync, RecordLate, Flush, Gamma, ClearReport, GetReport };
 
 struct Cmd {
     Op op;
@@ -136,7 +136,8 @@ struct Cmd {
     float f = 0, g = 0;
     uint32_t data = 0, size = 0;  // bytes in Batch::bytes
     int32_t vs = -1, ps = -1;     // index in Batch::vs / ps: the shader changed
-    Surface s1, s2;
+    // State deltas immediately precede the draw or clear that consumes them.
+    uint32_t state_offset = 0, state_bytes = 0;
 };
 
 struct ByteBuf {
@@ -158,9 +159,9 @@ struct ByteBuf {
     }
     inline void append_delta(uint32_t off, const void* src, uint32_t n) {
         if (len + 8 + n > cap) reserve(len + 8 + n);
-        uint32_t* h = reinterpret_cast<uint32_t*>(ptr + len);
-        h[0] = off;
-        h[1] = n;
+        // A preceding list of 16-bit indices can end between words.
+        const uint32_t h[] = {off, n};
+        std::memcpy(ptr + len, h, sizeof(h));
         std::memcpy(ptr + len + 8, src, n);
         len += 8 + n;
     }
@@ -179,6 +180,8 @@ struct ByteBuf {
 struct Batch {
     uint64_t id = 0;
     std::vector<Cmd> cmds;
+    // Keep the original submission boundaries after folding state into draw commands.
+    uint32_t state_count = 0;
     ByteBuf bytes;
     std::vector<std::shared_ptr<VertexShader>> vs;
     std::vector<std::shared_ptr<PixelShader>> ps;
@@ -331,8 +334,8 @@ public:
     void Draw(const State& s, uint32_t prim, uint32_t start, uint32_t count, const uint8_t* indices) override {
         Recording recording(*this);
         auto t = Now();
-        SendState(s);
         Cmd c{Op::Draw};
+        SendState(s, c);
         c.a = prim;
         c.b = start;
         c.c = count;
@@ -343,15 +346,15 @@ public:
         cur_->cmds.push_back(c);
         // SendState already marked last_use (and texture last_data_use) via Header() in the same cache line
         Written(s.rt);
-        if (cur_->cmds.size() >= kBatchCommands) Submit();
+        if (cur_->cmds.size() + cur_->state_count >= kBatchCommands) Submit();
         capture_ticks_ += TickDiff(t);
     }
 
     void DrawIndexedGuest(const State& s, uint32_t prim, uint32_t count, const uint8_t* /*indices*/, uint32_t indices_va) override {
         Recording recording(*this);
         auto t = Now();
-        SendState(s);
         Cmd c{Op::Draw};
+        SendState(s, c);
         c.a = prim;
         c.b = 0;
         c.c = count;
@@ -373,15 +376,15 @@ public:
             }
         }
         Written(s.rt);
-        if (cur_->cmds.size() >= kBatchCommands) Submit();
+        if (cur_->cmds.size() + cur_->state_count >= kBatchCommands) Submit();
         capture_ticks_ += TickDiff(t);
     }
 
     void Clear(const State& s, uint32_t count, const uint8_t* rects, uint32_t flags, uint32_t color, float z, uint32_t stencil) override {
         Recording recording(*this);
         auto t = Now();
-        SendState(s);
         Cmd c{Op::Clear};
+        SendState(s, c);
         c.a = count;
         c.b = flags;
         c.c = color;
@@ -407,10 +410,11 @@ public:
         c.g = src_ky;
         c.b = count && src_rects ? Scratch(kernel::HostPtr(src_rects), count * 16) : 0;
         c.c = count && dst_points ? Scratch(kernel::HostPtr(dst_points), count * 8) : 0;
-        c.s1 = src;
-        c.s1.header = Header(src.header);
-        c.s2 = dst;
-        c.s2.header = Header(dst.header);
+        // Keep the two surfaces for an occasional copy out of every draw command.
+        Surface surfaces[] = {src, dst};
+        surfaces[0].header = Header(src.header);
+        surfaces[1].header = Header(dst.header);
+        c.data = Put(surfaces, sizeof(surfaces));
         cur_->cmds.push_back(c);
         Use(src.header);
         Use(dst.header);
@@ -422,8 +426,9 @@ public:
         Recording recording(*this);
         auto t = Now();
         Cmd c{Op::Present};
-        c.s1 = front;
-        c.s1.header = Header(front.header);
+        Surface surface = front;
+        surface.header = Header(front.header);
+        c.data = Put(&surface, sizeof(surface));
         cur_->cmds.push_back(c);
         Use(front.header);
         uint64_t id = Submit();
@@ -748,9 +753,8 @@ private:
     }
 
     // what changed since the last command, in 64 byte pieces
-    void SendState(const State& s) {
+    void SendState(const State& s, Cmd& c) {
         const uint8_t* now = reinterpret_cast<const uint8_t*>(&s);
-        Cmd c{Op::State};
         size_t first = cur_->bytes.size();
         PrefetchHeaders(s);
         SendSimple(s);
@@ -841,9 +845,9 @@ private:
             cur_->ps.push_back(s.ps);
         }
         if (cur_->bytes.size() == first && c.vs < 0 && c.ps < 0) return;
-        c.data = uint32_t(first);
-        c.size = uint32_t(cur_->bytes.size() - first);
-        cur_->cmds.push_back(c);
+        c.state_offset = uint32_t(first);
+        c.state_bytes = uint32_t(cur_->bytes.size() - first);
+        ++cur_->state_count;
     }
 
     inline void EmitField(void* field, const void* value, size_t n) {
@@ -937,6 +941,7 @@ private:
             for (const Cmd& c : b->cmds) Execute(*b, c);
             uint64_t id = b->id;
             b->cmds.clear();
+            b->state_count = 0;
             b->bytes.clear();
             b->vs.clear();
             b->ps.clear();
@@ -953,38 +958,53 @@ private:
     }
 
     void Execute(const Batch& b, const Cmd& c) {
-        const uint8_t* data = b.bytes.data() + c.data;
-        switch (c.op) {
-            case Op::State: {
-                uint8_t* s = reinterpret_cast<uint8_t*>(&state_);
-                const size_t vsc_at = At(state_, &state_.vsc);
-                for (const uint8_t* p = data; p < data + c.size;) {
-                    uint32_t head[2];
-                    std::memcpy(head, p, 8);
-                    std::memcpy(s + head[0], p + 8, head[1]);
-                    // the constant pieces this delta wrote, for the backend's upload (g_vsc_applied)
-                    if (head[1] && head[0] < vsc_at + sizeof(state_.vsc) && head[0] + head[1] > vsc_at) {
-                        size_t from = head[0] > vsc_at ? head[0] - vsc_at : 0;
-                        size_t to = std::min(head[0] + head[1] - vsc_at, sizeof(state_.vsc));
-                        for (size_t piece = from / 64; piece <= (to - 1) / 64; piece++) g_vsc_applied |= 1ull << piece;
-                    }
-                    p += 8 + head[1];
+        // A guest index address is not an offset into the batch.
+        const auto* bytes = b.bytes.data();
+        if (c.state_bytes) {
+            uint8_t* s = reinterpret_cast<uint8_t*>(&state_);
+            const size_t vsc_at = At(state_, &state_.vsc);
+            const auto* p = bytes + c.state_offset;
+            const auto* end = p + c.state_bytes;
+            while (p < end) {
+                uint32_t head[2];
+                std::memcpy(head, p, sizeof(head));
+                const auto [offset, size] = head;
+                p += sizeof(head);
+                // Most deltas are one 64-byte state piece.
+                if (size == 64) std::memcpy(s + offset, p, 64);
+                else std::memcpy(s + offset, p, size);
+                if (offset < vsc_at + sizeof(state_.vsc) && offset + size > vsc_at && size) {
+                    const size_t first = offset > vsc_at ? (offset - vsc_at) / 64 : 0;
+                    const size_t last = (std::min(offset + size - vsc_at, sizeof(state_.vsc)) - 1) / 64;
+                    g_vsc_applied |= (~0ull << first) & ((1ull << (last + 1)) - 1);
                 }
-                if (c.vs >= 0) state_.vs = b.vs[size_t(c.vs)];
-                if (c.ps >= 0) state_.ps = b.ps[size_t(c.ps)];
-                break;
+                p += size;
             }
+        }
+        if (c.vs >= 0) state_.vs = b.vs[size_t(c.vs)];
+        if (c.ps >= 0) state_.ps = b.ps[size_t(c.ps)];
+        switch (c.op) {
             case Op::Draw:
                 inner_->Draw(state_, c.a, c.b, c.c,
-                             c.d == 2 ? static_cast<const uint8_t*>(kernel::HostPtr(c.data)) : c.d == 1 ? data : nullptr);
+                             c.d == 2 ? static_cast<const uint8_t*>(kernel::HostPtr(c.data)) : c.d == 1 ? bytes + c.data : nullptr);
                 break;
-            case Op::Clear: inner_->Clear(state_, c.a, c.size ? data : nullptr, c.b, c.c, c.f, c.d); break;
-            case Op::Copy: inner_->Copy(c.s1, c.s2, c.a, c.b, c.c, c.f, c.g); break;
-            case Op::Present: inner_->Present(c.s1); break;
+            case Op::Clear: inner_->Clear(state_, c.a, c.size ? bytes + c.data : nullptr, c.b, c.c, c.f, c.d); break;
+            case Op::Copy: {
+                Surface surfaces[2];
+                std::memcpy(surfaces, bytes + c.data, sizeof(surfaces));
+                inner_->Copy(surfaces[0], surfaces[1], c.a, c.b, c.c, c.f, c.g);
+                break;
+            }
+            case Op::Present: {
+                Surface surface;
+                std::memcpy(&surface, bytes + c.data, sizeof(surface));
+                inner_->Present(surface);
+                break;
+            }
             case Op::Sync: inner_->Sync(c.a, 0); break;
             case Op::RecordLate: inner_->RecordLate(c.a); break;
             case Op::Flush: inner_->Flush(); break;
-            case Op::Gamma: inner_->SetGamma(data); break;
+            case Op::Gamma: inner_->SetGamma(bytes + c.data); break;
             case Op::ClearReport: inner_->ClearReport(); break;
             case Op::GetReport: inner_->GetReport(c.a); break;
         }

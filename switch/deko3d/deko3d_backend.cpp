@@ -81,7 +81,8 @@ constexpr uint32_t kImageDescs = 8192;
 constexpr uint32_t kSamplerDescs = 1024;
 constexpr uint32_t kReportSlots = 4096;     // counter reports in flight: two 16 byte reports per counted draw
 constexpr uint64_t kStaleFrames = 8;        // frames a target may go unused and still be read back
-constexpr uint32_t kSpanSlots = 16;        // GPU timestamps per frame around each submitted list (start, end pairs)
+constexpr uint32_t kSpanSlots = 32;        // GPU timestamps per frame around each submitted list (start, end pairs)
+constexpr uint32_t kSceneChunk = 320;      // start long scene passes before the post-processing target switch
 constexpr uint32_t kSubmitDraws = 200;      // a pass ending after this many unsubmitted draws is submitted early
 constexpr uint32_t kMarks = 192;            // GPU timestamps per frame at render target changes (per pass GPU time)
 
@@ -600,7 +601,7 @@ void main() { gl_FragDepth = texture(img, uv).r; }
 const char* kPresentPs = R"(#version 460
 layout(location = 0) in vec2 uv;
 layout(location = 0) out vec4 o;
-layout(std140, binding = 0) uniform PresentP { vec4 part; vec4 crt; };
+layout(std140, binding = 0) uniform PresentP { vec4 part; };
 layout(binding = 0) uniform sampler2D img;
 layout(binding = 1) uniform sampler2D lut;
 void main() {
@@ -618,27 +619,9 @@ void main() {
     const float kPeak = -1.0 / 6.65;  // sharpness 0.45: mix(8.0, 5.0, 0.45)
     vec3 w = amp * kPeak;
     vec3 rgb = clamp((e + (b + h + d + f) * w) / (1.0 + 4.0 * w), 0.0, 1.0);
-    // Reuse the CAS taps for horizontal spot spread and a small halo around bright pixels.
-    // Back off sharpening as the spot widens. Keep the centre sample dominant on thin text.
-    if (crt.x > 0.0) {
-        vec3 spread = 0.5 * (d + f);
-        vec3 glow = max(0.5 * (spread + 0.5 * (b + h)) - e, 0.0);
-        vec3 light = max(mx - 0.58, 0.0);
-        vec3 spot = mix(rgb, e, 0.35) + 0.48 * light * glow;
-        rgb = mix(rgb, min(spot, 1.0), crt.x);
-    }
     ivec3 i = ivec3(rgb * 255.0 + 0.5);
     o = vec4(texelFetch(lut, ivec2(i.r, 0), 0).r, texelFetch(lut, ivec2(i.g, 0), 0).g, texelFetch(lut, ivec2(i.b, 0), 0).b, 1.0);
-    if (crt.x > 0.0) {
-        // Anchor 360 beams to the output, independent of the scene's dynamic resolution.
-        // Two rows per beam on handheld, three when docked. Both patterns average zero.
-        float phase = fract(gl_FragCoord.y * crt.y);
-        float beam = crt.y == 0.5 ? (phase < 0.5 ? 1.0 : -1.0)
-                                  : (abs(phase - 0.5) < 0.2 ? 1.0 : -0.5);
-        // Bright phosphors fill the gap between beams. Limit the swing at both ends of the ramp.
-        vec3 headroom = min(o.rgb, 1.0 - o.rgb);
-        o.rgb += beam * crt.x * headroom * 0.055;
-    }
+
 }
 )";
 
@@ -903,7 +886,7 @@ private:
     };
     void BindTexture(const State& s, int i, Stage& st);
     const Img* BindGuestTexture(const State& s, int i, const TextureDesc& d, const FormatInfo& fi, Stage& st);
-    void SetSamplersAndTextures(const State& s, const Assembled& a, const Stage& st);
+    void SetSamplersAndTextures(const State& s, const Assembled& a, const Stage& st, const PixelKey& pk);
     void SetPipelineState(const State& s, const Assembled& a, uint32_t prim);
     void SetConstants(const State& s, const DrawShaders& sh, const Stage& st, uint32_t gw, uint32_t gh, bool points);
     void SetViewportScissor(const State& s, uint32_t gw);
@@ -989,10 +972,11 @@ private:
     dk::DrawCache<std::array<DkResHandle, 4>> texture_cache_;
     dk::DrawCache<DkViewport> viewport_cache_;
     dk::DrawCache<DkScissor> scissor_cache_;
-    struct Attributes { std::array<DkVtxAttribState, 16> data{}; uint32_t count = 0; };
-    struct Buffers { std::array<DkVtxBufferState, 16> data{}; uint32_t count = 0; };
-    dk::DrawCache<Attributes> attrib_cache_;
-    dk::DrawCache<Buffers> buffer_cache_;
+    uint64_t attrib_epoch_ = 0, buffer_epoch_ = 0;
+    uint16_t attrib_regs_ = 0;
+    std::array<VertexElement, 16> attrib_elements_{};
+    std::array<DkVtxBufferState, 16> buffer_states_{};
+    uint32_t buffer_count_ = 0;
     bool descs_dirty_ = false;
     uint64_t clock_ = 1;
     bool list_work_ = false;
@@ -1027,7 +1011,6 @@ private:
     // the title's gamma ramp (red, green, blue, 256 each) as a 256 x 1 lookup the present pass reads, when not identity
     uint8_t ramp_[768] = {};
     bool ramp_dirty_ = false, gamma_ = false;
-    float applied_grade_ = 0;
     Img lut_;
     const DkShader* present_vs_ = nullptr;
     const DkShader* present_ps_ = nullptr;
@@ -1047,6 +1030,11 @@ private:
     // 16.7 ms of a refresh. The explosions' smoke (stacks of screen-sized blended sprites, pure fill) took the Lite's
     // GPU to 18-22 ms a frame at 720p; the present stretches the part over the display as it does the whole. Shadow
     // maps (fixed) and targets at their guest size stay whole
+    using HandheldScale = platform::HandheldScale;
+    HandheldScale handheld_scale_ = HandheldScale::Legacy;
+    unsigned load_hot_ = 0;
+    uint32_t scaled_frames_ = 0, gpu_over_ = 0;
+    double gpu_peak_ = 0;
     float load_scale_ = 1.0f;
     // the scene of this frame stretched to full size (SceneEnd): the 2D after it (HUD, text, menus) draws at the whole
     // size, never moved or softened by the scale. Cleared at each frame's start
@@ -1287,6 +1275,11 @@ bool DekoBackend::Init(uint32_t width, uint32_t height) {
         dk::g_soft_shadows = platform::GetQuality().shadow_soft && platform::GetQuality().shadow_scale > 1;
         if (const char* e = std::getenv("CS_RENDER_DIAG"); e && *e == '1') diag_ = true;
         if (const char* e = std::getenv("CS_DRAW_DUMP"); e && *e == '1') diag_ = draw_dump_ = true;
+        auto& quality = platform::GetQuality();
+        quality.handheld = platform::LaunchScale(quality.handheld);
+        handheld_scale_ = quality.handheld;
+        LOGI("deko3d: handheld resolution %s", handheld_scale_ == HandheldScale::Fixed ? "fixed" :
+             handheld_scale_ == HandheldScale::Legacy ? "legacy" : "adaptive");
         sx_ = float(rw) / float(width);
         sy_ = float(rh) / float(height);
     }
@@ -1339,7 +1332,7 @@ bool DekoBackend::Init(uint32_t width, uint32_t height) {
         for (uint32_t f = 0; f < (type == DkImageType_Cubemap ? 6u : 1u); f++) UploadPixels(dummy_[k], 0, f, black, 4, 1, 1, 1, 4, 1);
     }
     CreateImage(lut_, DkImageType_2D, DkImageFormat_BGRA8_Unorm, 256, 1, 1, 1, DkImageFlags_Usage2DEngine);
-    platform::SetPictureSliders(platform::GetQuality());
+    platform::SetPictureControls(platform::GetQuality());
     present_vs_ = shaders_.Get(ShaderCache::kVertex, kPresentVs);
     present_ps_ = shaders_.Get(ShaderCache::kFragment, kPresentPs);
     if (platform::GetQuality().smaa) SmaaInit();
@@ -1427,6 +1420,8 @@ void DekoBackend::BeginFrame() {
         if (busy) {
             double ms = double(busy) * 625.0 / 384.0 / 1e6;
             gpu_ms_ += ms, gpu_frames_++;
+            gpu_peak_ = std::max(gpu_peak_, ms);
+            gpu_over_ += ms > 1000.0 / 60.0;
             if (!diag_) SteerLoad(ms);
         }
         // each pass from its mark to the next, the last to the frame's end
@@ -2291,10 +2286,19 @@ void DekoBackend::BindTexture(const State& s, int i, Stage& st) {
         }
     }
     st.img[i] = BindGuestTexture(s, i, d, fi, st);
+    // Match the SDK's boost lens sampler. MakePixelKey keeps this flag only for a bump input.
+    if (s.ps && info.kind == kTex2D && !info.shadow) {
+        const auto& t = s.tss[size_t(i)];
+        const bool bytes8 = d.format == 0x06 || d.format == 0x12 || d.format == 0x3A || d.format == 0x3B ||
+                            d.format == 0x3C || d.format == 0x3F || d.format == 0x40 || d.format == 0x41;
+        if (bytes8 && t[kTssMinFilter] == 2 && t[kTssMagFilter] == 2 && (t[kTssMipFilter] == 0 || t[kTssMipFilter] == 2) &&
+            t[kTssMaxMipLevel] == 0 && Bits(t[kTssMipLodBias]) == 0.0f)
+            info.flags |= kTexBumpBase;
+    }
 }
 
 // D3DTEXF: 1 point, 2 linear, 3 anisotropic
-void DekoBackend::SetSamplersAndTextures(const State& s, const Assembled& a, const Stage& st) {
+void DekoBackend::SetSamplersAndTextures(const State& s, const Assembled& a, const Stage& st, const PixelKey& pk) {
     bool need_clamp = false;
     for (int i = 0; i < 4; i++) {
         if (st.img[i] && (s.tss[size_t(i)][kTssAddressU] == 1 || s.tss[size_t(i)][kTssAddressV] == 1)) {
@@ -2329,7 +2333,9 @@ void DekoBackend::SetSamplersAndTextures(const State& s, const Assembled& a, con
         // mipmapped linear textures filtered anisotropically, so the ground and the sea seen at a slant stay sharp:
         // full aniso_ (8x) on opaque tiled terrain/buildings, 4x on opaque props and blended tiled water (4-stage ocean),
         // none on non-tiled blended particles (water splashes, spray, wakes, smoke billboards have no slant and heavy overdraw)
-        if (aniso_ > 1 && mip && min >= 2 && !st.rt[i] && !a.pretransformed && st.info[i].kind == kTex2D) {
+        // Manual trilinear filtering needs individual texels and the unsnapped mip fraction.
+        const bool bump = pk.tex[i].flags & kTexBumpBase;
+        if (!bump && aniso_ > 1 && mip && min >= 2 && !st.rt[i] && !a.pretransformed && st.info[i].kind == kTex2D) {
             const bool blend = Simple(s, kMBlendEnable) != 0;
             const bool tiled = st.desc[i].width >= 128 && st.desc[i].height >= 128 && t[kTssAddressU] == 1 && t[kTssAddressV] == 1;
             if (tiled) {
@@ -2339,7 +2345,7 @@ void DekoBackend::SetSamplersAndTextures(const State& s, const Assembled& a, con
             }
         }
         // Maxwell's trilinear optimisation: the blend between two mip levels only near the switch between them
-        if (mip == 2 && min >= 2) sm.lodSnap = 0.25f;
+        if (!bump && mip == 2 && min >= 2) sm.lodSnap = 0.25f;
         sm.wrapMode[0] = Address(clamp && t[kTssAddressU] == 1 ? 3 : t[kTssAddressU]);
         sm.wrapMode[1] = Address(clamp && t[kTssAddressV] == 1 ? 3 : t[kTssAddressV]);
         sm.wrapMode[2] = Address(t[kTssAddressW]);
@@ -2515,9 +2521,8 @@ void DekoBackend::SetConstants(const State& s, const DrawShaders& sh, const Stag
         const auto* nw = reinterpret_cast<const uint8_t*>(s.vsc.data());
         for (uint64_t bits = g_vsc_applied & kVscAll; bits;) {
             const uint32_t a = uint32_t(std::countr_zero(bits));
-            uint32_t b = a;
-            while (b < 48 && (bits >> b & 1)) b++;
-            bits &= b >= 64 ? 0 : ~0ull << b;
+            const uint32_t b = a + std::countr_one(bits >> a);
+            bits &= ~0ull << b;
             dk::ChangedConstantRuns(sh + a * 64, nw + a * 64, (b - a) * 64, true, [&](uint32_t off, uint32_t n) {
                 dkCmdBufPushConstants(cmd_, vc_ubo_.gpu, vc_ubo_.size, a * 64 + off, n, nw + a * 64 + off);
                 std::memcpy(sh + a * 64 + off, nw + a * 64 + off, n);
@@ -2685,37 +2690,49 @@ void DekoBackend::SetViewportScissor(const State& s, uint32_t gw) {
 }
 
 void DekoBackend::DrawGeometry(const Assembled& a) {
-    // attributes at their register's location; the registers between take a fixed value
-    Attributes attributes{};
-    auto* attribs = attributes.data.data();
-    uint32_t n = 0;
-    for (uint32_t r = 0; r < 16; r++) {
-        if (!((a.regs >> r) & 1)) continue;
-        while (n < r) {
-            attribs[n] = DkVtxAttribState{};
-            attribs[n].isFixed = 1;
-            attribs[n].size = DkVtxAttribSize_1x32;
-            attribs[n].type = DkVtxAttribType_Float;
-            n++;
+    // Compare the input layout before translating formats and filling register gaps.
+    // Only cache successful translations so unsupported draws keep being rejected.
+    static_assert(sizeof(VertexElement) == 4);
+    if (attrib_epoch_ != draw_epoch_ || attrib_regs_ != a.regs ||
+        std::memcmp(attrib_elements_.data(), a.elements.data(), sizeof(a.elements))) {
+        DkVtxAttribState attribs[16];
+        uint32_t n = 0;
+        for (uint32_t r = 0; r < 16; r++) {
+            if (!((a.regs >> r) & 1)) continue;
+            while (n < r) {
+                attribs[n] = DkVtxAttribState{};
+                attribs[n].isFixed = 1;
+                attribs[n].size = DkVtxAttribSize_1x32;
+                attribs[n].type = DkVtxAttribType_Float;
+                n++;
+            }
+            const VertexElement& e = a.elements[r];
+            DkVtxAttribState at{};
+            at.bufferId = e.buffer;
+            at.offset = e.offset;
+            if (!VertexFormat(e.format, at)) {
+                LOG_FIRST(8, "deko3d: vertex format %u not mapped", e.format);
+                census_.drop_vfmt++;
+                return;
+            }
+            attribs[n++] = at;
         }
-        const VertexElement& e = a.elements[r];
-        DkVtxAttribState at{};
-        at.bufferId = e.buffer;
-        at.offset = e.offset;
-        if (!VertexFormat(e.format, at)) {
-            LOG_FIRST(8, "deko3d: vertex format %u not mapped", e.format);
-            census_.drop_vfmt++;
-            return;
-        }
-        attribs[n++] = at;
+        dkCmdBufBindVtxAttribState(cmd_, attribs, n);
+        attrib_elements_ = a.elements;
+        attrib_regs_ = a.regs;
+        attrib_epoch_ = draw_epoch_;
     }
-    attributes.count = n;
-    if (Changed(attrib_cache_, attributes)) dkCmdBufBindVtxAttribState(cmd_, attribs, n);
-    Buffers buffers{};
-    auto* bufs = buffers.data.data();
-    for (uint32_t i = 0; i < a.buffer_count; i++) bufs[i] = {a.buffers[i].stride, 0};
-    buffers.count = a.buffer_count;
-    if (Changed(buffer_cache_, buffers)) dkCmdBufBindVtxBufferState(cmd_, bufs, a.buffer_count);
+    bool rebind = buffer_epoch_ != draw_epoch_ || buffer_count_ != a.buffer_count;
+    for (uint32_t i = 0; i < a.buffer_count; i++) {
+        if (buffer_states_[i].stride == a.buffers[i].stride) continue;
+        buffer_states_[i] = {a.buffers[i].stride, 0};
+        rebind = true;
+    }
+    if (rebind) {
+        dkCmdBufBindVtxBufferState(cmd_, buffer_states_.data(), a.buffer_count);
+        buffer_count_ = a.buffer_count;
+        buffer_epoch_ = draw_epoch_;
+    }
     // each buffer bound alone: a multi-buffer bind can write past its command chunk (deko9_vtxbind.h)
     const uint64_t vb_epoch = DirtyEpochCounter();
     if (vb_epoch != vb_frame_epoch_) {
@@ -2839,6 +2856,10 @@ void DekoBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t c
     const uint64_t t0_tick = armGetSystemTick();
     const auto t0 = diag_ ? Clock::now() : Clock::time_point{};
     perf_.draws++;
+    // The full-size opaque pass can run to 1,300 draws. Let the GPU consume
+    // earlier draws while the render thread records the rest of the same pass.
+    if (unsubmitted_draws_ >= kSceneChunk && bound_rt_ && bound_rt_->gw == guest_w_ && bound_rt_->gh == guest_h_)
+        Submit(false);
     unsubmitted_draws_++;
     // diagnostics: every draw of one frame in 600 with what became of it, the passes' order on the console
     if (!g_render_thread_handle.load()) g_render_thread_handle.store(threadGetCurHandle());  // Draw runs on the render thread
@@ -3015,7 +3036,7 @@ void DekoBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t c
     }
     SetConstants(s, sh, st, gw, gh, points);
     if (diag_) perf_.consts += Ms(tc);
-    SetSamplersAndTextures(s, a, st);
+    SetSamplersAndTextures(s, a, st, pk);
     SetViewportScissor(s, gw);
     bool counting = s.simple[kMCountEnable >> 2] != 0;
     uint32_t before = 0;
@@ -3351,29 +3372,23 @@ void DekoBackend::Present(const Surface& front) {
         dkQueueWaitIdle(queue_);
         DestroySwapchain();
         CreateSwapchain(want_w, want_h);
+        load_calm_ = load_hot_ = 0;
+        load_scale_ = 1.0f;
         LOGI("deko3d: display %ux%u", want_w, want_h);
     }
 
-    const float grade_strength = platform::FilmicGrade();
-    if (ramp_dirty_ || grade_strength != applied_grade_) {
-        applied_grade_ = grade_strength;
+    if (ramp_dirty_) {
         ramp_dirty_ = false;
         uint8_t px[256 * 4];
         bool identity = true;
-        // display_gamma over the title's ramp: the game was graded on a CRT, whose mid-tones are darker than the
-        // Lite's LCD shows them (gamma about 2.5 against 2.2)
-        const auto& q = platform::GetQuality();
-        // Bake the grade into the existing display lookup. A stronger S curve in red than blue
-        // cools shadows and warms highlights while keeping black, middle grey and white neutral.
-        const auto grade = [&](uint8_t value, double contrast) {
-            const double x = std::pow(value / 255.0, double(q.display_gamma));
-            const double y = x + grade_strength * contrast * x * (1.0 - x) * (2.0 * x - 1.0);
-            return uint8_t(std::lround(255.0 * y));
+        const double exponent = platform::GetQuality().display_gamma;
+        const auto gamma = [exponent](uint8_t value) {
+            return uint8_t(std::lround(255.0 * std::pow(value / 255.0, exponent)));
         };
         for (int i = 0; i < 256; i++) {
-            px[i * 4] = grade(ramp_[512 + i], 0.08);  // BGRA
-            px[i * 4 + 1] = grade(ramp_[256 + i], 0.23);
-            px[i * 4 + 2] = grade(ramp_[i], 0.38);
+            px[i * 4] = gamma(ramp_[512 + i]);  // BGRA
+            px[i * 4 + 1] = gamma(ramp_[256 + i]);
+            px[i * 4 + 2] = gamma(ramp_[i]);
             px[i * 4 + 3] = 255;
             identity &= px[i * 4] == i && px[i * 4 + 1] == i && px[i * 4 + 2] == i;
         }
@@ -3473,6 +3488,7 @@ void DekoBackend::Present(const Surface& front) {
     }
     frame_++;
     auto now = Clock::now();
+    scaled_frames_ += load_scale_ < 1.0f;
     intervals_.push_back(float(std::chrono::duration<double, std::milli>(now - last_present_t_).count()));
     last_present_t_ = now;
     perf_.present += Ms(t0);
@@ -3485,14 +3501,22 @@ void DekoBackend::Present(const Surface& front) {
 // the GPU's time for a finished frame (two frames back) steers the next frame's scale: down in steps when it nears the
 // refresh, back up slowly once it stays well under. Pixels go with the square: 0.85 draws 72%, 0.7 49%
 void DekoBackend::SteerLoad(double gpu_ms) {
-    constexpr double kHigh = 13.8, kUp = 12.2;
-    constexpr float kMin = 0.7f;
+    const bool handheld = disp_h_ == 720;
+    if (handheld && handheld_scale_ == HandheldScale::Fixed) return;
+    const bool adaptive = handheld && handheld_scale_ == HandheldScale::Adaptive;
+    const double kHigh = adaptive ? 15.0 : 13.8, kUp = 12.2;
+    const float kMin = adaptive ? 0.85f : 0.7f;
     if (gpu_ms > kHigh) {
-        // the further over, the bigger the step: a 20 ms frame at 1.0 goes to about 0.8 at once
+        // Ignore an isolated spike. Wait for a fresh pair of high samples after each step.
+        load_calm_ = 0;
+        if (adaptive && ++load_hot_ < 2) return;
+        load_hot_ = 0;
+        // The default responds to a 20 ms frame at full scale by dropping to about 80%.
         float want = load_scale_ * float(std::sqrt(kHigh / gpu_ms) * 0.97);
         load_scale_ = std::max(kMin, std::min(load_scale_ - 0.03f, want));
-        load_calm_ = 0;
-    } else if (load_scale_ < 1.0f) {
+    } else {
+        load_hot_ = 0;
+        if (load_scale_ >= 1.0f) return;
         // up a step only when the frame at it would still be under kUp (all the time taken as pixels: on the safe side)
         const float up = std::min(1.0f, load_scale_ + 0.05f);
         if (gpu_ms * (up * up) / (load_scale_ * load_scale_) < kUp) {
@@ -3680,8 +3704,16 @@ void DekoBackend::SsaoInit() {
 
 void DekoBackend::ApplyQuality() {
     const platform::Quality& q = platform::GetQuality();
-    ramp_dirty_ = true;  // display_gamma and filmic_grade
-    platform::SetPictureSliders(q);
+    ramp_dirty_ = true;  // display_gamma
+    if (handheld_scale_ != q.handheld) {
+        handheld_scale_ = q.handheld;
+        LOGI("quality: handheld_drs %d", int(handheld_scale_));
+        if (disp_h_ == 720) {
+            load_scale_ = 1.0f;
+            load_calm_ = load_hot_ = 0;
+        }
+    }
+    platform::SetPictureControls(q);
     light_barriers_ = q.light_barriers;
     aniso_ = q.aniso;
     if (q.smaa) SmaaInit();
@@ -3710,8 +3742,8 @@ void DekoBackend::ApplyQuality() {
             ++it;
         }
     }
-    LOGI("quality: smaa %d ssao %d shadow_scale %u soft %d anisotropic %u light_barriers %d filmic_grade %.2f crt %.2f style %d", int(smaa_.ok), int(ssao_.ok), q.shadow_scale,
-         int(soft), q.aniso, int(q.light_barriers), q.filmic_grade, q.crt_strength, q.crt_style);
+    LOGI("quality: smaa %d ssao %d shadow_scale %u soft %d anisotropic %u light_barriers %d", int(smaa_.ok), int(ssao_.ok), q.shadow_scale,
+         int(soft), q.aniso, int(q.light_barriers));
 }
 
 void DekoBackend::SceneEnd() {
@@ -3866,8 +3898,7 @@ void DekoBackend::PresentPass(Img& img, uint32_t aw, uint32_t ah, uint32_t x, ui
     dkRasterizerStateDefaults(&rs);
     rs.cullMode = DkFace_None;
     dkCmdBufBindRasterizerState(cmd_, &rs);
-    const float part[8] = {float(aw) / float(img.w), float(ah) / float(img.h), 1.0f / float(img.w), 1.0f / float(img.h),
-                           platform::CrtStrength(), disp_h_ >= 1080 ? 1.0f / 3.0f : 0.5f, 0, 0};
+    const float part[4] = {float(aw) / float(img.w), float(ah) / float(img.h), 1.0f / float(img.w), 1.0f / float(img.h)};
     dkCmdBufPushConstants(cmd_, present_ubo_.gpu, present_ubo_.size, 0, sizeof(part), part);
     dkCmdBufBindUniformBuffer(cmd_, DkStage_Vertex, 0, present_ubo_.gpu, present_ubo_.size);  // vertex slot 0 is the constants' again from BeginFrame
     dkCmdBufBindUniformBuffer(cmd_, DkStage_Fragment, 0, present_ubo_.gpu, present_ubo_.size);
@@ -4028,10 +4059,12 @@ void DekoBackend::LogPerf() {
         size_t slow = size_t(intervals_.end() - std::upper_bound(intervals_.begin(), intervals_.end(), 17.5f));
         double capture = g_perf_capture_ns.exchange(0) / n / 1e6, rt_wait = g_perf_wait_ns.exchange(0) / n / 1e6;
         LOGI("deko3d: %ux%u frame ms p50 %.2f p90 %.2f p99 %.2f max %.2f, %zu of %zu over 17.5 | gpu %.2f ms | "
-             "title busy %.2f ms (capture %.2f), waits render thread %.2f gpu %.2f | scale %.2f min %.2f",
+             "title busy %.2f ms (capture %.2f), waits render thread %.2f gpu %.2f | scale %.2f min %.2f | scaled %u gpu over budget %u peak %.2f",
              HostW(guest_w_), HostH(guest_h_), pct(0.5),
              pct(0.9), pct(0.99), intervals_.back(), slow, intervals_.size(), gpu_frames_ ? gpu_ms_ / gpu_frames_ : 0.0,
-             el / n - rt_wait - title_wait, capture, rt_wait, title_wait, load_scale_, load_min_);
+             el / n - rt_wait - title_wait, capture, rt_wait, title_wait, load_scale_, load_min_, scaled_frames_, gpu_over_, gpu_peak_);
+        scaled_frames_ = gpu_over_ = 0;
+        gpu_peak_ = 0;
         load_min_ = load_scale_;
         intervals_.clear();
     }

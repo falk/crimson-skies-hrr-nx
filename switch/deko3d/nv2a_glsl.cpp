@@ -408,6 +408,16 @@ static const char* ShadowFn(const PixelKey& k) {
 }
 
 // texture shader stage i, per its mode
+std::string BumpOffset(const PixelKey& k, int stage, int input, const std::string& uv) {
+    const auto& t = k.tex[input];
+    bool signedBG = ((k.colorsign >> (input * 4)) & 0xC) == 0xC;
+    if (!uv.empty() && t.kind == kTex2D && !t.shadow && !(t.flags & (kTexWide | kTexUpscale))) {
+        if (signedBG) return F("vec2 duv%d = bumpLevel(tex%d, %s, 0);\n", stage, input, uv.c_str());
+        if (t.flags & kTexBumpBase) return F("vec2 duv%d = bumpFiltered(tex%d, %s);\n", stage, input, uv.c_str());
+    }
+    return F("vec2 duv%d = sbyte(t%d.bgr, 0.0, 256.0, 127.0).xy;\n", stage, input);
+}
+
 std::string TexFetch(const PixelKey& k, int i) {
     uint32_t mode = (k.tex_modes >> (i * 5)) & 0x1F;
     const TexInfo& t = k.tex[i];
@@ -451,7 +461,16 @@ std::string TexFetch(const PixelKey& k, int i) {
             return s;
         case 6:
         case 7:  // bump env map: signed du dv through the 2x2 matrix, 7 scales by luminance
-            s = F("vec2 duv%d = sbyte(t%u.bgr, 0.0, 256.0, 127.0).xy;\n", i, in);
+            if (in >= 4) return put("vec4(0.0)");
+            if (((k.tex_modes >> (in * 5)) & 31) == 1) {
+                const auto& src = k.tex[in];
+                std::string uv = F("(tc%u.xy / tc%u.w)", in, in);
+                if (src.rect) uv += F(" / texsize[%u].xy", in);
+                uv += F(" * bumplum[%u].zw + texsize[%u].zw", in, in);
+                s = BumpOffset(k, i, in, Placed(src, in, uv));
+            } else {
+                s = BumpOffset(k, i, in, {});
+            }
             s += put(sample2(F("%s.xy + vec2(dot(bumpmat[%d].xz, duv%d), dot(bumpmat[%d].yw, duv%d))", q, i, i, i, i)));
             if (mode == 7) s += F("t%d *= bumplum[%d].x * t%u.r + bumplum[%d].y;\n", i, i, in, i);
             return s;
@@ -475,6 +494,30 @@ std::string TexFetch(const PixelKey& k, int i) {
         default: return put("vec4(0.0)");
     }
 }
+
+// Decode before filtering so adjacent -1 and +1 bytes average to zero. Sample at
+// texel centres to retain the sampler's wrap and border modes at the edges.
+const char* kBumpHelpers = R"(
+vec2 bumpBytes(vec2 bg) {
+    vec2 b = round(bg * 255.0);
+    return (b - mix(vec2(0.0), vec2(256.0), greaterThanEqual(b, vec2(128.0)))) / 127.0;
+}
+vec2 bumpLevel(sampler2D t, vec2 uv, int level) {
+    vec2 size = vec2(textureSize(t, level));
+    vec2 p = uv * size - 0.5, f = fract(p), c = (floor(p) + 0.5) / size, e = 1.0 / size;
+    vec2 a = bumpBytes(textureLod(t, c, float(level)).bg);
+    vec2 b = bumpBytes(textureLod(t, c + vec2(e.x, 0), float(level)).bg);
+    vec2 d = bumpBytes(textureLod(t, c + vec2(0, e.y), float(level)).bg);
+    vec2 r = bumpBytes(textureLod(t, c + e, float(level)).bg);
+    return mix(mix(a, b, f.x), mix(d, r, f.x), f.y);
+}
+vec2 bumpFiltered(sampler2D t, vec2 uv) {
+    float lod = clamp(textureQueryLod(t, uv).x, 0.0, float(textureQueryLevels(t) - 1));
+    int level = int(lod);
+    vec2 d = bumpLevel(t, uv, level);
+    return fract(lod) > 0.0 ? mix(d, bumpLevel(t, uv, level + 1), fract(lod)) : d;
+}
+)";
 
 const char* kPsHelpers = R"(
 // unorm to byte b, less lo under 128 or hi from 128, over d
@@ -792,22 +835,35 @@ std::string PixelGlsl(const PixelKey& k) {
         }
     } else {
         body += "vec4 cur = v0, tmp = vec4(0.0);\n";
+        uint32_t bumped = 0;
         for (int i = 0; i < 4; i++) {
             const uint32_t* f = k.ff[i];
             if (f[0] <= 1) break;
             const TexInfo& t = k.tex[i];
             std::string norm = (t.rect ? F(" / texsize[%d].xy", i) : "") + F(" * bumplum[%d].zw + texsize[%d].zw", i, i);
-            std::string uv = Placed(t, i, (k.proj >> i) & 1 ? F("(tc%d.xy / tc%d.w)%s", i, i, norm.c_str()) : F("tc%d.xy%s", i, norm.c_str()));
+            std::string base = (k.proj >> i) & 1 ? F("(tc%d.xy / tc%d.w)", i, i) : F("tc%d.xy", i);
+            // The matrix offsets the following stage in its native units, before rectangle normalization.
+            if (bumped) base = F("(%s + vec2(dot(bumpmat[%d].xz, duv%d), dot(bumpmat[%d].yw, duv%d)))",
+                                  base.c_str(), i - 1, i - 1, i - 1, i - 1);
+            std::string uv = Placed(t, i, base + norm);
             if (t.shadow)
                 body += F("vec4 t%d = %s(tex%d, %s, tc%d.z / tc%d.w, %d);\n", i, ShadowFn(k), i, Placed(t, i, F("(tc%d.xy / tc%d.w)%s", i, i, norm.c_str())).c_str(), i, i,
                           t.shadow);
             else if (t.kind == kTex2D) body += F("vec4 t%d = %s;\n", i, Tex2d(t, i, uv).c_str());
             else if (t.kind) body += F("vec4 t%d = texture(tex%d, tc%d.xyz);\n", i, i, i);
             else body += F("vec4 t%d = vec4(1.0);\n", i);
+            if (bumped == 26) body += F("t%d *= sat(t%d.r * bumplum[%d].x + bumplum[%d].y);\n", i, i - 1, i - 1, i - 1);
+            bumped = 0;
             if ((k.alphakill >> i) & 1) body += F("if (t%d.a == 0.0) discard;\n", i);
             const char* dst = f[8] == 5 ? "tmp" : "cur";
-            std::string rgb = FfOp(f[0], FfArg(f[1], i, false), FfArg(f[2], i, false), FfArg(f[3], i, false), i, false);
             std::string a = f[4] <= 1 ? std::string("cur.a") : FfOp(f[4], FfArg(f[5], i, true), FfArg(f[6], i, true), FfArg(f[7], i, true), i, true);
+            if ((f[0] == 25 || f[0] == 26) && i < 3) {
+                bumped = f[0];
+                body += BumpOffset(k, i, i, uv);
+                body += F("%s = vec4(cur.rgb, sat(%s));\n", dst, a.c_str());
+                continue;
+            }
+            std::string rgb = FfOp(f[0], FfArg(f[1], i, false), FfArg(f[2], i, false), FfArg(f[3], i, false), i, false);
             body += F("{ vec3 c3 = vec3(sat(%s)); float c1 = float(sat(%s)); %s = vec4(c3, c1); }\n", rgb.c_str(), a.c_str(), dst);
         }
         body += "cur.rgb = sat(cur.rgb + v1.rgb);\n";
@@ -852,6 +908,7 @@ std::string PixelGlsl(const PixelKey& k) {
     if (need_quad) s += "layout(location = 9) noperspective in vec4 i_e;\n";
     for (int i = 0; i < 4; i++) s += F("layout(binding = %d) uniform %s tex%d;\n", i, SamplerType(k.tex[i]), i);
     s += kPsHelpers;
+    if (body.find("= bump") != std::string::npos) s += kBumpHelpers;
     if (need_quad) s += kPsQuad;
     s += "void main() {\n";
     for (int i = 0; i < 4; i++) {

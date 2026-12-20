@@ -18,7 +18,7 @@
 namespace gpu::dk {
 
 // raised with every change to the GLSL these functions write: compiled shaders are cached per version
-constexpr uint32_t kGeneratorVersion = 21;
+constexpr uint32_t kGeneratorVersion = 22;
 
 // shadow map reads filtered over a 3x3 grid of taps (soft edges, for a shadow map drawn larger than the console's);
 // set before the first shader is made

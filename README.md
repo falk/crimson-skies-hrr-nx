@@ -55,8 +55,7 @@ because the game relaunches itself when starting a mission.
 A, B, X and Y follow the printed labels. R and L map to Xbox Black and White. ZL and ZR are the
 triggers. **+** is Start and **−** is Back. Use Joy-Cons or a Pro Controller for HD Rumble.
 
-Pause a mission and open **Settings**. Below Music, choose **Off** or **Phosphor** under **CRT Filter**.
-**CRT Strength** and **Color Grade** have independent sliders. Picture preferences save to
+Pause a mission and open **Settings** to adjust graphics in the right column. Changes save to
 `/switch/crimsonskies/settings.toml`. Saves live in `hdd/` beside the NRO. Release builds leave SD logging off by default.
 Debug and profile builds enable it. See [Switch troubleshooting](docs/switch.md#troubleshooting) for the build and runtime options.
 

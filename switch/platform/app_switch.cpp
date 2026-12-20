@@ -7,6 +7,7 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <string>
 #include <filesystem>
 #include <mutex>
@@ -17,6 +18,15 @@
 #include "quality.h"
 
 namespace platform {
+HandheldScale LaunchScale(HandheldScale saved) {
+    if (const char* mode = std::getenv("CS_HANDHELD_DRS")) {
+        if (!std::strcmp(mode, "fixed")) return HandheldScale::Fixed;
+        if (!std::strcmp(mode, "adaptive")) return HandheldScale::Adaptive;
+        if (!std::strcmp(mode, "legacy")) return HandheldScale::Legacy;
+    }
+    return saved;
+}
+
 Quality& GetQuality() {
     static Quality q;
     return q;
@@ -25,6 +35,7 @@ Quality& GetQuality() {
 // the picture options of a parsed settings.toml (a toml::table); absent keys take the defaults
 static Quality ParsedQuality(const toml::table& t) {
     Quality q;
+    if (auto v = t["handheld_drs"].value<int64_t>()) q.handheld = HandheldScale(std::clamp<int64_t>(*v, 0, 2));
     if (auto v = t["anisotropic_filtering"].value<int64_t>()) q.aniso = uint32_t(std::clamp<int64_t>(*v, 0, 16));
     if (auto v = t["shadow_scale"].value<int64_t>()) q.shadow_scale = uint32_t(std::clamp<int64_t>(*v, 1, 4));
     if (auto v = t["soft_shadows"].value<bool>()) q.shadow_soft = *v;
@@ -32,9 +43,6 @@ static Quality ParsedQuality(const toml::table& t) {
     if (auto v = t["ssao"].value<bool>()) q.ssao = *v;
     if (auto v = t["light_barriers"].value<bool>()) q.light_barriers = *v;
     if (auto v = t["display_gamma"].value<double>()) q.display_gamma = float(std::clamp(*v, 0.5, 2.0));
-    if (auto v = t["crt_style"].value<int64_t>()) q.crt_style = *v > 0;
-    if (auto v = t["crt_strength"].value<double>()) q.crt_strength = float(std::clamp(*v, 0.0, 1.0));
-    if (auto v = t["filmic_grade"].value<double>()) q.filmic_grade = float(std::clamp(*v, 0.0, 1.0));
     return q;
 }
 
@@ -42,12 +50,12 @@ void ParseQuality(const void* table) { GetQuality() = ParsedQuality(*static_cast
 
 constexpr char kSettings[] = "sdmc:/switch/crimsonskies/settings.toml";
 
-// Preserve comments and other keys. Only replace the number the parser located.
+// Preserve comments and other keys. Only replace the scalar the parser located.
 // Runs on the existing settings poll thread, away from the render and game threads.
-static bool EditNumber(const toml::table& table, std::string& text, const char* key, const char* value) {
+static bool EditValue(const toml::table& table, std::string& text, const char* key, const char* value) {
     if (const auto* node = table.get(key)) {
         const auto& src = node->source();
-        if (!node->is_number() || src.begin.line != src.end.line) return false;
+        if ((!node->is_number() && !node->is_boolean()) || src.begin.line != src.end.line) return false;
         size_t pos = 0;
         for (unsigned line = 1; line < src.begin.line; ++line) pos = text.find('\n', pos) + 1;
         pos += src.begin.column - 1;
@@ -61,18 +69,21 @@ static bool EditNumber(const toml::table& table, std::string& text, const char* 
 
 static bool SavePicture(toml::table& table, std::string& text, PictureChanges changes) {
     bool edited = false;
-    auto edit = [&](const char* key, int n, bool percentage) {
+    enum Format { Number, Boolean };
+    auto edit = [&](const char* key, int n, Format format = Number) {
         if (n < 0) return true;
         // An earlier change may have moved this key.
         if (edited) table = toml::parse(text);
         edited = true;
         char value[16];
-        if (percentage) std::snprintf(value, sizeof(value), "%d.%02d", n / 100, n % 100);
-        else std::snprintf(value, sizeof(value), "%d", n);
-        return EditNumber(table, text, key, value);
+        if (format == Boolean) return EditValue(table, text, key, n ? "true" : "false");
+        std::snprintf(value, sizeof(value), "%d", n);
+        return EditValue(table, text, key, value);
     };
-    if (!edit("crt_strength", changes.crt, true) || !edit("filmic_grade", changes.grade, true) ||
-        !edit("crt_style", changes.style, false)) return false;
+    if (!edit("ssao", changes.ssao, Boolean) ||
+        !edit("smaa", changes.smaa, Boolean) || !edit("anisotropic_filtering", changes.aniso) ||
+        !edit("shadow_scale", changes.shadows) || !edit("soft_shadows", changes.soft, Boolean) ||
+        !edit("handheld_drs", changes.handheld)) return false;
     const char* tmp = "sdmc:/switch/crimsonskies/settings.toml.tmp";
     FILE* f = std::fopen(tmp, "wb");
     if (!f) return false;
@@ -96,6 +107,8 @@ static bool SavePicture(toml::table& table, std::string& text, PictureChanges ch
 bool ReloadQuality(Quality& out) {
     static std::string last;
     static bool first = true;
+    // A launch override survives unrelated menu edits until a resolution selection replaces it.
+    static bool override_drs = std::getenv("CS_HANDHELD_DRS") != nullptr;
     std::string text;
     if (FILE* f = std::fopen(kSettings, "rb")) {
         char buf[4096];
@@ -106,7 +119,6 @@ bool ReloadQuality(Quality& out) {
         if (!ok) return false;
     } else if (errno != ENOENT) return false;
     const auto changes = TakePictureChanges();
-    // A slider edit is already visible. Only external edits need a renderer reload.
     const bool reload = !first && text != last;
     first = false;
     if (!reload && !changes.any()) {
@@ -117,17 +129,22 @@ bool ReloadQuality(Quality& out) {
     try {
         toml::table t = toml::parse(text);
         out = ParsedQuality(t);
+        if (changes.handheld >= 0) override_drs = false;
+        if (override_drs) out.handheld = LaunchScale(out.handheld);
         if (changes.any()) {
-            if (changes.style >= 0) out.crt_style = changes.style;
-            if (changes.crt >= 0) out.crt_strength = changes.crt / 100.0f;
-            if (changes.grade >= 0) out.filmic_grade = changes.grade / 100.0f;
+            if (changes.ssao >= 0) out.ssao = changes.ssao;
+            if (changes.smaa >= 0) out.smaa = changes.smaa;
+            if (changes.aniso >= 0) out.aniso = changes.aniso;
+            if (changes.shadows >= 0) out.shadow_scale = changes.shadows;
+            if (changes.soft >= 0) out.shadow_soft = changes.soft;
+            if (changes.handheld >= 0) out.handheld = HandheldScale(changes.handheld);
             if (SavePicture(t, text, changes)) last = std::move(text);
             else LOGI("settings: could not save picture settings");
         }
     } catch (const toml::parse_error&) {
         return false;
     }
-    return reload;
+    return true;
 }
 }  // namespace platform
 
