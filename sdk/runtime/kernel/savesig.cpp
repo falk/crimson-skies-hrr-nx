@@ -44,6 +44,48 @@ bool ReadAll(const fs::path& p, std::vector<uint8_t>& out) {
     return true;
 }
 
+// written whole: the flush at the close is checked too
+bool WriteAll(const fs::path& p, const std::vector<uint8_t>& d) {
+    std::ofstream o(p, std::ios::binary | std::ios::trunc);
+    o.write(reinterpret_cast<const char*>(d.data()), std::streamsize(d.size()));
+    o.close();
+    return !o.fail();
+}
+
+// A folder's files copied by content and read back. Not fs::copy: it takes two files with the same device and inode for
+// one and answers "File exists", and Horizon's SD card gives every file the same.
+bool CopyFolder(const fs::path& from, const fs::path& to) {
+    std::error_code ec;
+    fs::create_directories(to, ec);
+    if (!fs::is_directory(to, ec)) return false;
+    fs::directory_iterator it(from, ec), end;
+    for (; !ec && it != end; it.increment(ec)) {
+        std::error_code kind;
+        fs::path dst = to / it->path().filename();
+        if (it->is_directory(kind)) {
+            if (!CopyFolder(it->path(), dst)) return false;
+            continue;
+        }
+        std::vector<uint8_t> d, copied;
+        if (!ReadAll(it->path(), d) || !WriteAll(dst, d) || !ReadAll(dst, copied) || copied != d) return false;
+    }
+    return !ec;
+}
+
+// tmp takes target's place. Horizon does not rename onto an existing file: the target is moved aside first, and back
+// when the second rename fails.
+bool Replace(const fs::path& tmp, const fs::path& target) {
+    if (std::rename(tmp.string().c_str(), target.string().c_str()) == 0) return true;
+    const std::string aside = target.string() + ".old";
+    if (std::rename(target.string().c_str(), aside.c_str()) != 0) return false;
+    if (std::rename(tmp.string().c_str(), target.string().c_str()) != 0) {
+        std::rename(aside.c_str(), target.string().c_str());
+        return false;
+    }
+    std::remove(aside.c_str());
+    return true;
+}
+
 bool Matches(const std::vector<uint8_t>& d, const uint8_t* key) {
     uint8_t mac[20];
     crypto::Hmac(key, 16, d.data(), d.size() - 20, nullptr, 0, mac);
@@ -100,10 +142,8 @@ void MigrateSaveSignatures(const std::string& data_dir) {
                 backup = fs::path(data_dir) / "save-backup" / (std::string("zero-key-signatures-") + stamp);
             }
             fs::path dst = backup / title.path.filename() / save.path().filename();
-            fs::create_directories(dst, ec);
-            fs::copy(save.path(), dst, fs::copy_options::recursive | fs::copy_options::overwrite_existing, ec);
-            if (ec) {  // no copy, no change
-                LOGE("saves: could not back up %s: %s", save.path().string().c_str(), ec.message().c_str());
+            if (!CopyFolder(save.path(), dst)) {  // no copy, no change
+                LOGE("saves: could not back up %s", save.path().string().c_str());
                 continue;
             }
             for (size_t i = 0; i < todo.size(); i++) {
@@ -111,21 +151,17 @@ void MigrateSaveSignatures(const std::string& data_dir) {
                 crypto::Hmac(g_key, 16, d.data(), d.size() - 20, nullptr, 0, d.data() + d.size() - 20);
                 fs::path tmp = todo[i];
                 tmp += ".tmp";
-                bool wrote;
-                {
-                    std::ofstream o(tmp, std::ios::binary | std::ios::trunc);
-                    o.write(reinterpret_cast<const char*>(d.data()), std::streamsize(d.size()));
-                    o.close();  // the flush happens here: check it before the save is replaced
-                    wrote = !o.fail();
-                }
-                if (!wrote) {
+                if (!WriteAll(tmp, d)) {
                     LOGE("saves: could not write %s", tmp.string().c_str());
                     fs::remove(tmp, ec);
                     continue;
                 }
-                fs::rename(tmp, todo[i], ec);
-                if (ec) LOGE("saves: could not replace %s: %s", todo[i].string().c_str(), ec.message().c_str());
-                else fixed++;
+                if (Replace(tmp, todo[i])) {
+                    fixed++;
+                } else {
+                    LOGE("saves: could not replace %s", todo[i].string().c_str());
+                    fs::remove(tmp, ec);
+                }
             }
         }
     }
