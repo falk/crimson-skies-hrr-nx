@@ -7,7 +7,7 @@ gen=$out/generated
 mkdir -p "$gen"
 compiler=${XBE_RECOMP:-/opt/tools/xbe_recomp}
 python3 "$(dirname "$compiler")/switch_config.py" config/game.toml "$out/game.toml" \
-    --native src --native switch --native sdk/runtime
+    --native src --native switch --native sdk/runtime --host-stack
 cat switch/settings.toml.in >> "$out/game.toml"
 
 # Reuse the translation only while the executable, configuration and compiler match.
