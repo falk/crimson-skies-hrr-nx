@@ -28,6 +28,20 @@
   "config": [
     { "id": "main", "format": "toml", "file": [{ "path": "{data}/settings.toml" }] }
   ],
+  "settings": [
+    {
+      "id": "render_percent", "label": "Render resolution", "group": "Display",
+      "help": "Of the picture's height in the window. Lower it if the game runs slowly.",
+      "choices": [
+        { "label": "50%", "set": { "render_percent": "50" } },
+        { "label": "75%", "set": { "render_percent": "75" } },
+        { "label": "100% (window size)", "set": { "render_percent": "100" } },
+        { "label": "150%", "set": { "render_percent": "150" } },
+        { "label": "200%", "set": { "render_percent": "200" } }
+      ],
+      "defaults": { "render_percent": "100" }
+    }
+  ],
   "folders": {
     "saves": [{ "path": "{data}/hdd/E/UDATA" }],
     "logs": [{ "path": "{data}/logs" }],

@@ -32,6 +32,14 @@ Start it
   Options for the driver: --rebuild (build again), --build-only (build, do not start). Any other option goes to
   the game: --renderer null|vulkan (vulkan is the default), --audio null|sdl, --seconds N (quit after N seconds).
 
+Picture sharpness
+  The game is drawn at the size the picture has in the window, so a bigger (or maximized) window is sharper. If it
+  runs slowly, draw it smaller: add --render-percent 75 (or 50) to the start command, or put this line in
+  data/settings.toml (make the file if it is not there):
+    render_percent = 75
+  100 is the default, 67 on a 1280x720 window is about the original 480 lines, above 100 draws bigger and averages
+  down. From 20 to 300; the command line wins over the file.
+
 Where files go (portable by default)
   Everything is written in a folder named data beside crimsonskies, so the whole game lives in the folder you
   unpacked and moving or deleting that folder moves or removes it all:
