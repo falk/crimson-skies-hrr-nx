@@ -54,7 +54,7 @@ Needs Windows 10 or 11, 64-bit, and a Direct3D 12 GPU. The player guide is [rele
 ### Steam Deck and Linux
 
 **Linux PC, testers wanted:** there is an experimental native Linux build,
-[the 1.26.0 Linux test release](https://github.com/nacholuver1/Crimson-Skies-High-Road-To-Revenge-Repo/releases/tag/v1.26.0-linux-test1).
+[the 1.26.0 Linux test release](https://github.com/nacholuver1/Crimson-Skies-High-Road-To-Revenge-Repo/releases/tag/v1.26.0-linux-test2).
 It has not been run with a real graphics card or real sound, and flying and missions are untested. Its release notes
 say what you need and what to report. It does not support the Steam Deck or SteamOS yet.
 

@@ -10,7 +10,7 @@ What you need
     disc image (.iso, a whole dump or an xiso) or extracted to its files. Other releases and betas won't work: the
     program matches that exact game executable.
   - Windows 10 or 11, 64-bit, and a GPU with Direct3D 12. Or a Steam Deck or Linux PC through Proton: see
-    "Steam Deck and Linux" below. There is no native Linux build.
+    "Steam Deck and Linux" below. A native Linux build is in testing (see the project's releases).
   - About 200 MB of free space next to the program for the game's translated code (plus about 4.5 GB if you
     extract the game files instead of using the .iso).
 

@@ -14,7 +14,7 @@ What you need
                      sudo apt install build-essential
       Fedora:                                     sudo dnf install clang gcc-c++
       Arch:                                       sudo pacman -S clang base-devel
-    Only clang 19 has been tested so far. If your clang has another name, start with CXX=/path/to/clang++
+    Only clang 19 (Ubuntu 24.04) and clang 18 (Ubuntu 22.04) have been tried. If your clang has another name, start with CXX=/path/to/clang++
   - SteamOS / Steam Deck: this Linux version does not support it yet. Use the Windows version through Proton.
   - curl, tar and sha256sum (on every normal install; used once to fetch Microsoft's shader compiler)
   - about 1 GB of free disk space while it builds, and an internet connection for that first start
@@ -56,7 +56,7 @@ If something goes wrong
   - "is not a release this version supports": the disc image is not the USA retail game (MS-033).
   - A failed build keeps the compiler's messages in data/gamecode/build.log (or trial.log). Send it with a report:
     it names your system and compiler.
-  - Linux support is new. So far it has been tested on one PC (Ubuntu 24.04 under WSL2); real graphics cards,
+  - Linux support is new. So far it has been tested on one PC (Ubuntu 24.04 and 22.04 under WSL2); real graphics cards,
     sound hardware, SteamOS and other distributions are not yet tested, and it may not work. Please report what
     you find at https://github.com/nacholuver1/Crimson-Skies-High-Road-To-Revenge-Repo/issues with the newest log.
   The Windows-only extras (launcher settings page, AI cutscenes and textures, Store import, VR, stereoscopic 3D)
