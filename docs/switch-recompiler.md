@@ -47,3 +47,16 @@ after the relaunch (2,420 frames a run). Runs alternated between the builds.
 
 That is 2 to 3% less game thread work. Single runs overlap. Every run held
 60 FPS and the picture was the same.
+
+### 2 MB guest memory blocks
+
+The same build with `XBE_MEM_BLOCKS=1` and without, four alternating runs each,
+over the same seconds. The port now sets it unless `XBE_MEM_BLOCKS` is given;
+`XBE_MEM_BLOCKS=0` restores the 1 MB chunks, which mostly land on 4 KB pages.
+
+| Guest memory | Title busy ms |
+| --- | ---: |
+| 1 MB chunks | 5.41 (5.37 to 5.48) |
+| 2 MB blocks | 5.25 (5.09 to 5.32) |
+
+It can cost up to 2 MB more memory for each area the game commits.

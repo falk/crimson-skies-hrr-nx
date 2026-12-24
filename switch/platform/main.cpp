@@ -138,6 +138,9 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; i++)
         if (std::strchr(argv[i], '=')) putenv(argv[i]);
     ReadEnvFile(root + "/env.txt");
+    // guest memory in 2 MB blocks: the default lands most of it on 4 KB pages, one TLB entry each. XBE_MEM_BLOCKS=0
+    // restores those
+    setenv("XBE_MEM_BLOCKS", "1", 0);
     chdir(root.c_str());
     const std::string game = root + "/game";
     setenv("GAME_DIR", game.c_str(), 1);
