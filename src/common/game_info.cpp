@@ -7,6 +7,9 @@
 #include "hotas.h"
 #include "kbm.h"
 #include "launcher.h"
+#include "quit_box.h"
+#include "stereo_keys.h"
+#include "store_job.h"
 #include "updater.h"
 #include "widescreen.h"
 
@@ -26,10 +29,10 @@
 namespace {
 // --game <path> or --game=<path>: the game for this run (a disc image, or the folder with default.xbe), for
 // launchers and shortcuts. It takes game_path's place; without it nothing changes.
-void GameArgument() {
+bool GameArgument() {
     int argc = 0;
     wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
-    if (!argv) return;
+    if (!argv) return false;
     std::wstring path;
     for (int i = 1; i < argc; i++) {
         std::wstring a = argv[i];
@@ -37,25 +40,30 @@ void GameArgument() {
         else if (a.rfind(L"--game=", 0) == 0) path = a.substr(7);
     }
     LocalFree(argv);
-    if (path.empty()) return;
+    if (path.empty()) return false;
     int n = WideCharToMultiByte(CP_UTF8, 0, path.c_str(), int(path.size()), nullptr, 0, nullptr, nullptr);
     std::string utf8(n, '\0');
     WideCharToMultiByte(CP_UTF8, 0, path.c_str(), int(path.size()), utf8.data(), n, nullptr, nullptr);
     app::Get().game_path = utf8;
+    return true;
 }
 
 // the launcher first, which may change any setting; then what depends on the settings
 void Startup() {
-    GameArgument();
+    bool named = GameArgument();
+    if (store_job::Wanted()) std::exit(store_job::Run());  // --import-store: the Xbox Store conversion alone, no game
+    if (named) store_job::FromGameArgument(app::Get().game_path);  // --game named a Store package: imported first
     if (ai_movies::Wanted()) std::exit(ai_movies::Run());  // the setup step (AI cutscenes) alone, no game
     updater::Cleanup();  // what an update left: the previous version's files
     if (launcher::Wanted() && !launcher::Run()) std::exit(0);
     frame_rate::Init();
 }
 
-// window messages: the FPS overlay's key and the cheat keys first, then the mouse
+// window messages: the quit box first, then the 3D keys (some are Ctrl with a key of the others), the FPS overlay's
+// key and the cheat keys, then the mouse
 bool Message(void* hwnd, uint32_t msg, uintptr_t wp, intptr_t lp, intptr_t* result) {
-    return fps_overlay::Message(hwnd, msg, wp, lp, result) || cheats::Message(hwnd, msg, wp, lp, result) ||
+    return quit_box::Message(hwnd, msg, wp, lp, result) || stereo_keys::Message(hwnd, msg, wp, lp, result) ||
+           fps_overlay::Message(hwnd, msg, wp, lp, result) || cheats::Message(hwnd, msg, wp, lp, result) ||
            kbm::Message(hwnd, msg, wp, lp, result);
 }
 
@@ -73,13 +81,15 @@ void SaveMore(void* table) {
 void Pad(int port, input::Pad& pad) {
     hotas::Pad(port, pad);  // a flight stick first: the keyboard and mouse add to it
     kbm::Pad(port, pad);
+    quit_box::Pad(port, pad);  // may take the whole pad from the game
     feedback::Pad(port, pad);
 }
 
-// each frame's ImGui: the cursor rule, then the FPS overlay
+// each frame's ImGui: the cursor rule, then the FPS overlay and the quit box
 void Ui(double fps) {
     kbm::Ui();
     fps_overlay::Draw(fps);
+    quit_box::Draw();
 }
 
 // each rumble the game sets: none while the keyboard and mouse are in use, else the stronger crashes and triggers
@@ -103,6 +113,7 @@ const app::GameInfo app::kGame = {
     .missing = L"Put the game in the assets folder: its disc image (.iso), or default.xbe with its folders beside it.",
     .images = {{"default.xbe", "CrimsonSkies"}},  // each recompiled xbe and its exe, for title launches
     .options = {{"show_fps", &fps_overlay::g_show, nullptr},  // F2 toggles it in game
+                {"stereo_last_mode", nullptr, &stereo_keys::g_last_mode},  // the 3D output F11 turns back on
                 {"game_fps", nullptr, &frame_rate::g_fps},    // 30 (original) to 240
                 {"camera_sway", nullptr, &frame_rate::g_sway},  // turbulence sway of the camera, percent
                 {"launcher", &launcher::g_show, nullptr},     // the pre-game launcher

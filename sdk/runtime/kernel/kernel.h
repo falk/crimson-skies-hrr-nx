@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <cstring>
 #include <deque>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -138,6 +139,7 @@ ObjectRef FromPointer(uint32_t guest);  // dispatcher object in guest memory, cr
 // FromPointer without the reference count: objects bound to guest memory live as long as the process
 Object* Dispatcher(uint32_t guest);
 void Bind(ObjectRef obj, uint32_t guest);
+void Unbind(uint32_t guest);  // forgets the object at guest (failed thread start)
 ObjectRef FindNamed(const std::string& name);
 void AddNamed(const std::string& name, ObjectRef obj);
 
@@ -155,6 +157,8 @@ int32_t ReleaseSemaphore(Object& o, int32_t count, uint32_t& status);
 int32_t ReleaseMutant(Object& o, uint32_t& status);
 int64_t Now100ns();                           // system time, 100 ns since 1601
 int64_t ToDeadline(int64_t due_100ns);        // relative or absolute to a steady clock deadline in ns
+int64_t GuestNs();                            // steady ns since start that stop while held
+void HoldGuestTime(bool held);                // the guest's clocks stand still while held, any thread
 void QueueDpc(uint32_t dpc, uint32_t arg1, uint32_t arg2);
 struct Thread;
 // apc_routine runs on apc_thread with (apc_context, due low, due high) each time the timer fires
@@ -173,6 +177,7 @@ struct Thread : Object {
     std::mutex apc_lock;
     std::deque<std::array<uint32_t, 4>> apcs;  // routine, arg1, arg2, arg3
     std::condition_variable resume_cv;
+    Waiter* waiting = nullptr;         // the wait the thread is blocked in, under the dispatcher lock
     Waiter* alertable_wait = nullptr;  // the alertable wait the thread is blocked in, under the dispatcher lock
     uint32_t host_thread = 0;          // Horizon thread handle, for core placement
     uintptr_t host_pthread = 0;        // POSIX: the pthread, for XBE_SCHED
@@ -188,11 +193,19 @@ void RunDpcs(X86Context& ctx);
 void InitKernelData();
 void InitSignatureKeys();                                // XboxSignatureKey from the XBE certificate
 void MigrateSaveSignatures(const std::string& data_dir);  // saves signed with the old zero key
+// return addresses found in the stack's first words, the cheapest way to place a guest event
+struct StackEntry {
+    uint32_t offset;  // from esp
+    uint32_t returns_to;
+};
+std::vector<StackEntry> GuestStack(const X86Context& ctx, int words);
 void LogGuestStack(X86Context& ctx, int words);
+void WriteState(const std::filesystem::path& dir);  // F3: threads.txt, memory.txt and memory.bin
 X86Context& CurrentContext();
 ThreadRef CreateThread(uint32_t stack_size, uint32_t tls_size, uint32_t system_routine, uint32_t start_routine,
                        uint32_t start_context, bool suspended);
-void StartThread(ThreadRef t);
+// false when the host thread could not be created (the guest thread is unregistered again)
+bool StartThread(ThreadRef t);
 [[noreturn]] void ExitThread(uint32_t code);
 void Resume(Thread& t);
 uint32_t Suspend(Thread& t);  // previous count; another thread stops at its next kernel wait, delay or yield
@@ -206,6 +219,8 @@ constexpr int kInterruptPriority = 32;
 void ApplyPriority(Thread& t);
 // Horizon: places a runtime thread that runs no guest code (timers, clock) off the guest core
 void PlaceHostThread(const char* name);
+// what its kernel wait blocks on, nothing while it runs; called under the dispatcher lock
+void WaitsOn(const Thread& t, const std::function<void(const Object&)>& each);
 
 // files
 void MountDefaults(const std::string& game_dir, const std::string& data_dir);
@@ -225,6 +240,15 @@ extern std::string g_launch_file;
 // The display a title keeps up through a quick reboot (D3DDevice_PersistDisplay): its front buffer goes to a file
 // beside launch.bin, and the next instance finds it as a surface at AvGetSavedDataAddress.
 void SavePersistedDisplay(uint32_t common, uint32_t format, uint32_t size, const void* pixels, uint32_t bytes);
+// the same frame at the size the host drew it, BGRA rows without padding
+struct HostPicture {
+    uint32_t w = 0;
+    uint32_t h = 0;
+    std::vector<uint8_t> px;
+};
+void SetHostDisplay(HostPicture picture);  // goes along with the next SavePersistedDisplay
+// the previous instance's picture when these guest pixels are the display it kept, else null; render thread
+const HostPicture* KeptHostDisplay(const void* pixels, uint32_t pitch, uint32_t w, uint32_t h);
 uint32_t SavedDataAddress();
 void SetSavedDataAddress(uint32_t surface);
 // guest critical sections the calling thread holds; fn runs on a thread as it releases the last one it held
@@ -239,6 +263,7 @@ const std::string& KeptPicture();
 // A relaunch hands over without a gap: the new instance's window opens once it has presented, then it signals this
 // event and the old instance, waiting in Relaunch with its window still up, exits.
 std::wstring HandoverEvent(unsigned long process);
+inline constexpr wchar_t kRelaunchParent[] = L"XBE_RELAUNCH_PARENT";  // the old instance's process id, for the new one
 inline std::atomic<bool> g_relaunching{false};
 
 using KernelFn = void (*)(X86Context& ctx, uint8_t* base);

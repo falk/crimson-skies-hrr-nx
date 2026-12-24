@@ -43,6 +43,7 @@ struct ButtonBinding {
 struct Config {
     AxisBinding axes[kAxisTargets];
     std::vector<ButtonBinding> buttons;
+    std::vector<ButtonBinding> maneuvers;  // target = a maneuver::Id: the button plays that move (none by default)
     int hat_src = 0;  // the hat drives the d-pad; -1 off
     int deadzone = 8;  // percent, centred axes only
 };
@@ -95,6 +96,18 @@ inline void Map(const Reading (&r)[kSources], const Config& c, input::Pad& p) {
         if (h & 4) p.buttons |= 1u << 1;
         if (h & 8) p.buttons |= 1u << 2;
         if (h & 2) p.buttons |= 1u << 3;
+    }
+}
+
+// which maneuvers' buttons are down (held[id], id = a maneuver::Id)
+template <size_t N>
+inline void HeldManeuvers(const Reading (&r)[kSources], const Config& c, bool (&held)[N]) {
+    for (bool& h : held) h = false;
+    for (const ButtonBinding& b : c.maneuvers) {
+        if (b.target < 0 || b.target >= int(N) || b.src < 0 || b.src >= kSources || !r[b.src].present ||
+            b.button < 0 || b.button >= kMaxButtons)
+            continue;
+        if (r[b.src].buttons >> b.button & 1) held[b.target] = true;
     }
 }
 

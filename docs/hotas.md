@@ -52,6 +52,24 @@ rt = [0]                # a, b, x, y, black, white, lt, rt, up, down, left, righ
 y = ["2:1"]             # "device:button" for the second device
 ```
 
+### Maneuver buttons
+
+Any spare button can play one of the keyboard's maneuvers (the same moves, `[controls]` in the settings file), so an
+Immelmann, a snap roll or a barrel roll does not need the stick and the throttle at once:
+
+```toml
+[hotas.maneuvers]       # maneuver = [buttons]; same button syntax as [hotas.buttons]
+immelmann = [12]
+snap_roll_left = [13]
+barrel_cw = ["2:5"]     # button 5 of the second device
+```
+
+The names: `immelmann`, `split_s`, `snap_turn`, `power_climb`, `back_stall_loop`, `yo_yo`, `snap_roll_left`,
+`snap_roll_right`, `double_snap_left`, `double_snap_right`, `barrel_cw`, `barrel_ccw`, `double_barrel_cw`,
+`double_barrel_ccw`. A button does the maneuver only: use buttons that `[hotas.buttons]` does not use (by default
+0-11). Holding the button keeps the "double" and loop versions going, as on the keyboard. While a maneuver plays it
+takes over both sticks, so let go of the stick and throttle.
+
 `ry` is the game's speed (right stick up/down), `rx` roll. A throttle lever on `ry` is read as a stick deflection
 (forward = speed up); whether the game follows the stick's position or its rate is not checked, and a parked lever
 holds the right stick off centre, which can change the maneuvers (they read the sticks after R3). The dead zone
@@ -71,5 +89,3 @@ Rumble is not sent to sticks.
 - A calibration or "press the axis" screen in the launcher: the log lines stand in for it.
 - Several sticks for several players: one `hotas_player`.
 - DirectInput / Raw Input backends (see above).
-- The game's own maneuver sequences on single buttons are keyboard-only (`[controls]`); on a stick use the pad's
-  buttons.

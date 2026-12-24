@@ -6,8 +6,9 @@
 //   into tools\, then turns each Bink movie into movies\ai\<movie>.mp4 at twice the size, drawn in its place
 //   (sdk gpu/movies.h).
 // - CrimsonSkies.exe --ai-textures [--game=<path>]: every texture in the game's level bundles, upscaled 2x into
-//   textures\ai\ under the key the game gives it (sdk gpu/texturedumper.h); drawn when ai_textures is on. Menus,
-//   the HUD and data textures are left as they are.
+//   textures\ai\ under the key the game gives it (sdk gpu/texturedumper.h); drawn when ai_textures is on. Menus and
+//   data textures are left as they are. HUD pictures (hud_art.h) are made 4x: flat icons smoothed, dials and counter
+//   digits redrawn smooth.
 #include <string>
 
 namespace ai_movies {

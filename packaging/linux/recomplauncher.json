@@ -1,0 +1,66 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Crimson Skies: High Road to Revenge",
+  "repo": "nacholuver1/Crimson-Skies-High-Road-To-Revenge-Repo",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your Crimson Skies: High Road to Revenge disc for the original Xbox, USA retail (MS-033): its disc image (.iso, a full dump or an xiso), or the folder with its extracted files and default.xbe.",
+      "formats": [{ "type": "file", "extensions": ["iso"] }, { "type": "folder" }],
+      "check": { "file": "AX_Boss.bin", "xdvdfs": "AX_Boss.bin" }
+    }
+  ],
+  "start": {
+    "program": ["crimsonskies"],
+    "args": ["--game={input:game}"]
+  },
+  "prepare": {
+    "program": ["crimsonskies"],
+    "args": ["--prepare", "--game={input:game}"],
+    "label": "Build the game"
+  },
+  "system": {
+    "linux": { "glibc": "2.35", "graphics": { "vulkan": "1.3" } },
+    "notes": "Needs clang 16 or newer with C++ development files (see README-linux.txt for your system; SteamOS is not supported yet), curl and tar. The game's code is built on this computer from your own disc, once."
+  },
+  "saves": ["{data}/hdd/E/UDATA"],
+  "config": [
+    { "id": "main", "format": "toml", "file": [{ "path": "{data}/settings.toml" }] }
+  ],
+  "settings": [
+    {
+      "id": "render_percent", "label": "Render resolution", "group": "Display",
+      "help": "Of the picture's height in the window. Lower it if the game runs slowly.",
+      "choices": [
+        { "label": "50%", "set": { "render_percent": "50" } },
+        { "label": "75%", "set": { "render_percent": "75" } },
+        { "label": "100% (window size)", "set": { "render_percent": "100" } },
+        { "label": "150%", "set": { "render_percent": "150" } },
+        { "label": "200%", "set": { "render_percent": "200" } }
+      ],
+      "defaults": { "render_percent": "100" }
+    }
+  ],
+  "folders": {
+    "saves": [{ "path": "{data}/hdd/E/UDATA" }],
+    "logs": [{ "path": "{data}/logs" }],
+    "screenshots": [{ "path": "{data}/screenshots" }]
+  },
+  "actions": [
+    { "id": "saves", "label": "Saves", "open": "saves" },
+    { "id": "logs", "label": "Logs", "open": "logs" },
+    { "id": "screenshots", "label": "Screenshots", "open": "screenshots" }
+  ],
+  "exit_codes": {
+    "130": "ok",
+    "143": "ok",
+    "1": "The game could not start. Press Set Up again; the message is in the newest log in the Logs folder.",
+    "2": "A game option was not understood.",
+    "134": "The game stopped itself after an error (abort). Please send the newest log and crash.txt from the Logs folder.",
+    "135": "The game crashed (bus error). Please send the newest log and crash.txt from the Logs folder.",
+    "136": "The game crashed (arithmetic error). Please send the newest log and crash.txt from the Logs folder.",
+    "137": "The system stopped the game, usually because the computer ran out of memory.",
+    "139": "The game crashed (segmentation fault). Please send the newest log and crash.txt from the Logs folder."
+  }
+}

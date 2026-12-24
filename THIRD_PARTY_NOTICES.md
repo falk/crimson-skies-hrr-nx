@@ -3,7 +3,8 @@
 ## Xbox XBE Recomp
 
 The Switch port includes the modified SDK directly under `sdk/`, imported from revision
-`d218938455902a904dbb8a7e0e706d2d54a66802`. See the [MIT license](sdk/LICENSE) and
+`d218938455902a904dbb8a7e0e706d2d54a66802` and kept in step with the fork below, last with its revision
+`f460935c152595092737400d9346cc23a1770444`. See the [MIT license](sdk/LICENSE) and
 [SDK notices](sdk/THIRD_PARTY.txt).
 
 https://github.com/TGP482/XboxXBERecomp — MIT License, Copyright (c) 2026 TGP482. The recompiler and the runtime
@@ -17,6 +18,14 @@ under the SDK's license and carries:
   [#25](https://github.com/TGP482/XboxXBERecomp/pull/25) by paulohenriquesn (Ratatouille port).
 - **`Busy` submits the batch in progress** from upstream pull request
   [#5](https://github.com/TGP482/XboxXBERecomp/pull/5) by yacineolivier-maker (Conker: Live & Reloaded port).
+- **Stereoscopic 3D** (each eye drawn from its own camera; side by side, over under and LeiaSR outputs; the 3D
+  keys, settings and launcher rows) by victoria4dx, from pull request
+  [#1](https://github.com/nacholuver1/XboxXBERecomp/pull/1) on the fork and
+  [#22](https://github.com/nacholuver1/Crimson-Skies-High-Road-To-Revenge-Repo/pull/22) here. Experimental and off by default.
+- **OpenXR headset output** (experimental; the headset's two eyes, head look, HUD in view; the VR settings) written
+  for this port, using the Khronos OpenXR headers (release-1.1.65, Apache-2.0, copyright The Khronos Group Inc.) and
+  `openxr_loader.dll`, the Khronos OpenXR loader built from the same tag, which ships beside the exe. Requested by
+  toiletduk (issue [#23](https://github.com/nacholuver1/Crimson-Skies-High-Road-To-Revenge-Repo/issues/23)).
 - Fixes made for this game: setjmp continuations, empty directory masks, DirectSound position notifications and
   rolloff, texture refills between draws and texture-lock waits, the shadow sampler border in reversed depth,
   critical sections on host state, FXAA, supersampling, video upscaling, FSR 1 upscaling and sharpening, a 4:3
@@ -54,6 +63,44 @@ The SDK's executables include these libraries (their licenses are in the release
 | [LLVM](https://llvm.org) Clang and LLD, shipped in `compiler\` to build the game's code on the player's PC | Apache-2.0 with LLVM exceptions |
 | Microsoft Visual C++ runtime (`msvcp140.dll`, `vcruntime140.dll`, `vcruntime140_1.dll`) | Visual Studio redistributable |
 | Microsoft shader compiler (`d3dcompiler_47.dll`, from the Windows SDK's `Redist\D3D` folder) | Windows SDK redistributable |
+
+## LeiaSR (Simulated Reality) SDK interfaces
+
+The `leiasr` output (`sdk/runtime/gpu/leiasr.cpp`) talks to the LeiaSR runtime that comes with the display maker's
+software (Acer SpatialLabs, Samsung Odyssey 3D). Nothing of the runtime is included or linked: it is loaded from
+its own installation only when that output is chosen. To call it, `leiasr.cpp` declares the few interfaces it uses
+(`IDX12Weaver1`, `IWeaverBase1`, `IDisplay`, `IDisplayManager`), with their functions in the runtime's order, and
+looks up five exported functions by their decorated names. Both come from the Simulated Reality SDK 1.34.10:
+
+- The declarations were written from its headers (`include/sr/weaver/dx12weaver.h`, `IWeaverBase.h`,
+  `management/srcontext.h`, `utility/commoninterfaces.h`, `world/display/display.h`). They were read from the
+  copy of the SDK in [bo3b/SR-lib](https://github.com/bo3b/SR-lib) (`SR-SDK-1.34.10`). Only the declarations
+  were retyped, cut to what is used; no SDK code or binaries are in this project.
+- The export names were read from the installed runtime's DLLs (`SimulatedRealityCore.dll`,
+  `SimulatedRealityDirectX.dll`, `SimulatedRealityDisplays.dll`) with Microsoft's `dumpbin`.
+
+The SDK's `License.txt` grants these terms:
+
+> Simulated Reality SDK
+>
+> Copyright 2025, Leia, Inc.
+>
+> Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+> documentation files (the "Software"), to deal in the Software without restriction, including without limitation
+> the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to
+> permit persons to whom the Software is furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in all copies or substantial portions of
+> the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+> THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+> AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+> TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+> SOFTWARE.
+
+The SDK folder also holds an `EULA.rtf`, a "Commercial License Agreement" from Leia, Inc. (28 January 2025) for the
+Simulated Reality software. The runtime itself stays under the terms it was installed with.
 
 ## darkuni's recomp menus
 
@@ -127,6 +174,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 The updater and the AI-cutscene setup unpack zips with [miniz](https://github.com/richgel999/miniz) (MIT,
 Copyright 2013-2014 RAD Game Tools and Valve Software, Copyright 2010-2014 Rich Geldreich and Tenacious Software
 LLC), vendored in `third_party/miniz/` with its LICENSE file.
+
+## falk/crimson-skies-hrr-nx (MIT)
+
+The Linux headless build (`sdk/runtime/linux/`, `sdk/runtime/compat/`, the POSIX branches in `sdk/runtime/kernel/`) is
+adapted from falk's headless Linux harness in https://github.com/falk/crimson-skies-hrr-nx (MIT, "Copyright (c) 2026
+nacholuver1" in its LICENSE, a fork of this project): the Winsock and DXGI compatibility headers, the null renderer
+and audio, and the memory, thread and disc ideas. Ported onto this project's newer sources, not copied over.
 
 ## Projects studied (no code taken)
 

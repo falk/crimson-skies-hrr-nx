@@ -22,18 +22,30 @@ to 32:9 ultrawide). Since 1.16.0 the port is feature complete: only bug fixes fr
 menu's **Demos** (Microsoft's demo launcher, `cdx.xbe`) is not translated; picking it restarts the game with a note.
 [docs/MAINTAINING.md](MAINTAINING.md) is the guide for anyone who works on it later.
 
+## What players say
+
+> "This is like having my childhood back. Amazing."
+
+> "game runs perfectly good... needless to say... a masterpiece"
+
+*Player reports on [RecompLauncher](https://recomplauncher.com/game/crimson-skies-high-road-to-revenge-repo), December 2026.*
+
 ## Playing
 
 1. Download the latest `-win64.zip` from [Releases](https://github.com/nacholuver1/Crimson-Skies-High-Road-To-Revenge-Repo/releases) and unzip it anywhere. It is portable.
 2. Run `CrimsonSkies.exe`. The launcher opens: on its **Game** row, pick your own **Crimson Skies: High Road to
    Revenge** disc image (original Xbox, USA retail; `.iso`, a whole dump or an xiso) or the extracted game's
    `default.xbe`, wherever it is. (Or put the `.iso` or the extracted files in the `assets` folder.)
+   **Xbox Store version (Windows, the Xbox app's "Backward Compatibility" copy):** use the launcher's **Xbox Store
+   version** row: it converts that install into `assets\CrimsonSkies.iso` once (4.4 GB, a few minutes, nothing else is
+   touched). See [docs/store-import.md](store-import.md).
 3. Pick your settings and press **START GAME**.
 4. The first start translates the game's code for your PC behind a progress window (a few minutes, about 1
    on an 8-core CPU; once). Later starts take a few seconds.
 
-**To quit,** press **Alt+F4** (any display mode); in a window, its close button works too. The game's menus have no
-quit option.
+**To quit,** hold **Ctrl + Alt** for 3 seconds, or **Back + Start** on a controller for 2 seconds, then answer
+**Yes** in the "Quit to desktop?" box. **Alt+F4** (any display mode) and a window's close button also quit, without
+asking. The game's own menus have no quit option.
 
 **Streaming:** the game restarts itself between the menus and each level (the Xbox rebooted there too), so a stream
 of the game window (Discord's **Applications** tab) can stop at a loading screen. Share your whole screen instead
@@ -43,8 +55,12 @@ Needs Windows 10 or 11, 64-bit, and a Direct3D 12 GPU. The player guide is [rele
 
 ### Steam Deck and Linux
 
-There is no native Linux build (the SDK targets Windows), but the Windows build runs under Proton, at a steady
-60 fps on the Steam Deck:
+**Linux PC, testers wanted:** there is an experimental native Linux build,
+[the 1.26.0 Linux test release](https://github.com/nacholuver1/Crimson-Skies-High-Road-To-Revenge-Repo/releases/tag/v1.26.0-linux-test2).
+It has not been run with a real graphics card or real sound, and flying and missions are untested. Its release notes
+say what you need and what to report. It does not support the Steam Deck or SteamOS yet.
+
+**Steam Deck:** use the Windows build, which runs under Proton at a steady 60 fps (it also works on a Linux PC):
 
 1. In Desktop Mode, extract the zip with **Ark** (Extract archive here) and check that `CrimsonSkies.exe` sits
    next to the `assets`, `compiler` and `licenses` folders. Some SteamOS unzip tools flatten the folders.
@@ -62,7 +78,7 @@ native at 1280x800 and leaves the GPU more idle.
 
 ## Settings
 
-The launcher sets display mode, resolution, render resolution (up to 300%, supersampling above 100%), FXAA, FSR 1 upscaling and sharpening, a 4:3 original aspect,
+The launcher keeps related options together: **Display**, **Graphics**, **Sharper pictures and text**, **3D and VR**, **Controls**, **Sound and language** and **Cheats** each open their own page (Esc or B goes back). It sets display mode, resolution, render resolution (up to 300%, supersampling above 100%), FXAA, FSR 1 upscaling and sharpening, a 4:3 original aspect,
 texture filtering, texture packs, video upscaling, vsync, frame rate, FPS counter, trigger and crash rumble, and audio output. Every choice is saved in
 `settings.toml` beside the executable:
 
@@ -71,18 +87,37 @@ texture filtering, texture packs, video upscaling, vsync, frame rate, FPS counte
 | `game_fps` | 30 (the original) to 240; 60 by default. The renderer's `fps_cap` is raised to match. |
 | `camera_sway` | the camera's turbulence sway in percent, 0 (off) to 100 (the original, default) |
 | `fov` | field of view in percent of the original, 80 to 130 (100 by default). On a widescreen output the 3D view fills the monitor's shape, 16:9 up to 32:9. |
+| `draw_distance` | how far ahead the level is drawn, in percent of the original far clip: 100 (default) to 400. Higher shows distant things sooner and costs speed on big levels. |
 | `fit_hud` | on a widescreen output the HUD and menus keep their 4:3 shape and layout, centered (on by default); off stretches them to the width |
 | `show_fps` | FPS counter in the corner; **F2** toggles it in game |
 | `cheat_keys` | on by default: in game **F5** health, **F6** ammo, **F7** boost, **F8** planes, **F9** money, **F10** tokens turn each cheat on or off, with a note on screen (for this session; the launcher's rows are the start state) |
 | (key) | **F12** saves the picture, without the FPS counter, as a PNG in `screenshots\` beside the exe |
+| `stereo_mode` | stereoscopic 3D, each eye rendered from a camera of its own: `off` (default), `sbs` and `ou` (both eyes squeezed side by side or over under in one frame, for 3D TVs and AR glasses), `sbs_full` and `ou_full` (a whole view in each half of the output), `leiasr` (experimental: glasses-free displays with the LeiaSR runtime, Acer SpatialLabs and Samsung Odyssey 3D; written and tested by a contributor on one Samsung display, not tested by the maintainer). **F11** turns it on and off, **Ctrl+F11** goes through the outputs. `openxr` (experimental) shows the two eyes as a screen floating in a VR headset (built for any OpenXR runtime, but tested only on a Meta Quest 2 over Air Link with the Meta runtime; SteamVR and other headsets are untested; needs `openxr_loader.dll` beside the exe and the headset set as the OpenXR runtime); **Ctrl+F9** puts the screen back in front of you, and `xr_screen_width` and `xr_distance` (centimetres) set its size and distance. See [docs/STEREO_3D.md](STEREO_3D.md). In VR the game limits itself to the headset's refresh rate and renders at no more than 100%. If the headset still runs at half rate in heavy scenes (Meta calls this spacewarp), open `OculusDebugTool.exe` (in the Meta Horizon Link folder under `Support\oculus-diagnostics`), set **Asynchronous Spacewarp** to **Disabled**, and leave it open while you play. |
+| `stereo_separation` | how far apart the eyes are: the shift of the horizon in each eye, in tenths of a percent of half the picture's width (25 by default). **Ctrl+F1** / **Ctrl+F2** |
+| `xr_separation` | the same for the VR headset output (`stereo_mode = "openxr"`), which needs far less: 3 by default. In game **Ctrl+F1** / **Ctrl+F2** change the depth of the output in use, so with the headset on they change this one; the launcher's **3D depth** row does the same. |
+| `xr_head_look` | VR headset (experimental): turning your head turns the view of the world, and the HUD is pulled into your view. Off by default (the floating screen). **Ctrl+F9** recentres. Menus and loading stay on the floating screen. Quest 2 over Air Link with the Meta runtime is what it was tested on; other headsets and SteamVR are untested. |
+| `xr_level_horizon` | with head look: the horizon stays level, only your head tilts it (on by default) |
+| `xr_hud_scale` | with head look: the HUD's size in percent of the picture (60 by default, 100 is the game's). **Ctrl+Page Up** / **Ctrl+Page Down** |
+| `xr_hud_lock` | with head look: the HUD and radar stay with the plane, so you can turn your head and look at them (off by default: they follow your head) |
+| `xr_camera_back` | with head look: the chase camera pulled back from the plane, in game units (12 by default; 0 is the game's own distance). **Ctrl+Home** / **Ctrl+End** |
+| `xr_eye_height` | with head look: the height in pixels of each eye's picture (1800 by default, 16:9); higher is sharper and heavier for the graphics card. Needs a restart |
+| `xr_boost_effect` | with head look: shows the afterburner's lens effect, which is hidden by default |
+| `stereo_convergence` | the distance that is level with the screen, in the game's units (14 by default, the player's plane). **Ctrl+F3** / **Ctrl+F4** |
+| `stereo_auto_convergence` | brings the convergence closer while something near fills the view, so it doesn't stand out of the screen too far (on by default) |
+| `stereo_hud_depth` | the HUD's depth in percent of the horizon's: 0 (default) is the screen. **Ctrl+F5** / **Ctrl+F6**. Target markers take the depth of their target. |
+| `stereo_crosshair_depth` | the crosshair's depth, 0 (the screen) to 100 (the horizon), or -1 (default): the horizon, and the screen with `leiasr`, where the eyes' pictures leak into each other. Over a marked target it takes the target's depth. A VR headset always uses the horizon. **Ctrl+F8** puts it back to -1. |
+| `leiasr_linear_weave` | `leiasr` (experimental): the two views are woven in linear light (on by default), which ghosts less; off is the look of version 1.23 |
+| `stereo_swap_eyes` | swaps the left and right eye (off by default). **Ctrl+F7** |
+| (key) | **Ctrl+F8**, or the launcher's **Reset 3D depth** row, puts the separation, convergence, HUD depth and crosshair depth back to their defaults |
 | `fxaa` | FXAA on the final image |
 | `fsr` | AMD FSR 1 upscaling (EASU) of a frame stretched to the output: below 100% render resolution, or the 4:3-wide frame widened to a wide screen (on by default); off is a bilinear stretch |
 | `sharpening` | AMD FSR 1 sharpening (RCAS) of the final image, 0 (off, default) to 100 |
 | `original_aspect` | 4:3 on any screen with bars at the sides; the game is told of a 4:3 TV, as on the console without widescreen (off by default) |
 | `upscale_videos` | cutscenes and stills: bicubic upscaling and deinterlacing (on by default) |
 | `ai_movies` | AI cutscenes: `movies\ai\<movie>.mp4` beside the exe, made on the player's PC by the launcher's **AI cutscenes** row (or `--ai-movies`), is drawn in place of each Bink movie with the Bink file's own timing and sound (on by default; does nothing until they are made). See [docs/AI_UPSCALING.md](AI_UPSCALING.md). |
-| `ai_textures` | AI textures: `textures\ai\`, made on the player's PC by the launcher's **AI textures** row (or `--ai-textures`) from every texture in the game's level bundles, is drawn below the player's own pack (off by default; the row's Make turns it on). Menus, the HUD and data textures stay the game's. |
-| `render_percent` | of the output height; above 100 renders bigger and averages down |
+| `ai_textures` | AI textures: `textures\ai\`, made on the player's PC by the launcher's **AI textures** row (or `--ai-textures`) from every texture in the game's level bundles, is drawn below the player's own pack (off by default; the row's Make turns it on). The flight HUD is made sharper too: its flat icons get smooth edges, its dials and aiming crosshair are upscaled and its counter digits redrawn. The menus' button and stick icons and arrows are upscaled too; lettering drawn in pictures and data textures stay the game's. |
+| `sharp_text` | experimental, off by default: the game's messages and counters are redrawn sharp with matching Windows fonts (Arial, Impact, Gill Sans MT; Gill Sans comes with Microsoft Office, and without it Windows substitutes another font). The launcher's **Sharp text** row. |
+| `render_percent` | of the output height; above 100 renders bigger and averages down (a VR headset is held at 100 or below) |
 | `anisotropic_filtering` | 0 (as the game asks), 2, 4, 8, 16 |
 | `custom_textures`, `dump_textures`, `texture_dump_format` | texture packs, from the SDK's texture dumper: images in `textures\replacement\` whose names hold a texture's 16-hex-digit key replace it at any resolution (on by default; PNG or DDS, subfolders allowed, reloaded while running); `dump_textures` writes each texture the game uses once to `textures\dumps\` as `<w>x<h>_<key>_<format>.png` (format 0) or `.dds` (1) to edit or upscale. The player README has the steps. |
 | `language` | the console language the game sees: 1 English, 3 German, 4 French (text and voices), 7 Korean, 8 Chinese traditional (text) |
@@ -91,6 +126,7 @@ texture filtering, texture packs, video upscaling, vsync, frame rate, FPS counte
 | `input_device` | 0 auto (keyboard, mouse and controller; the controller only vibrates when used last), 1 controller only, 2 keyboard and mouse (no controller rumble) |
 | `keyboard_player` | the player (1-4) the keyboard and mouse fly as; 2 to 4 for local split-screen beside controllers (a controller on the same player number shares that plane) |
 | `[controls]` | the keyboard and mouse bindings, set on the launcher's **Key bindings** page, including one key for each of the 14 aerial maneuvers |
+| `hotas_player`, `hotas_deadzone`, `[hotas]` | a USB flight stick, throttle or pedals (any joystick Windows does not treat as a gamepad) flies that player: 0 off (default), 1-4; the dead zone in percent. Axis and button numbers, a second device and calibration are in the `[hotas]` table, and `[hotas.maneuvers]` puts a maneuver (Immelmann, rolls, ...) on a spare button: see `docs/hotas.md` |
 | `mouse_mode` | what moving the mouse does: 0 nothing (default: the keys steer, the mouse buttons fire), 1 the left stick (steer), 2 the right stick (roll, speed, maneuvers) |
 | `mouse_sensitivity`, `mouse_pitch` | how far the mouse pushes the stick; on the left stick, whether it pitches too |
 | `impulse_triggers` | Xbox One / Series trigger motors follow the guns, afterburner and crashes (on by default) |

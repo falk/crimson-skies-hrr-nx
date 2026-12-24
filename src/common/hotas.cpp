@@ -21,6 +21,7 @@
 
 #include "core/log.h"
 #include "hotas_map.h"
+#include "maneuver.h"
 
 namespace hotas {
 
@@ -174,6 +175,28 @@ void Read(int s, Reading& r) {
     if (SDL_GetNumJoystickHats(d.js) > 0) r.hat = SDL_GetJoystickHat(d.js, 0);
 }
 
+// one button entry of the settings file: a button number (the stick) or "device:button", both whole numbers
+bool ParseButton(const toml::node& v, int& src, int& btn) {
+    src = 0;
+    btn = -1;
+    if (auto n = v.value<int64_t>()) btn = *n >= 0 && *n < kMaxButtons ? int(*n) : -1;
+    else if (auto s = v.value<std::string>()) {
+        const char* e = s->data() + s->size();
+        int d = 0, b = 0;
+        auto r1 = std::from_chars(s->data(), e, d);
+        if (r1.ec == std::errc() && r1.ptr < e && *r1.ptr == ':') {
+            auto r2 = std::from_chars(r1.ptr + 1, e, b);
+            if (r2.ec == std::errc() && r2.ptr == e && d >= 1 && d <= kSources && b >= 0 && b < kMaxButtons) {
+                src = d - 1;
+                btn = b;
+            }
+        }
+    }
+    return btn >= 0;
+}
+
+maneuver::Player g_player_moves;  // the maneuver buttons' moves
+
 int TargetIndex(const std::string& s) {
     for (int i = 0; i < 16; i++)
         if (s == kTargets[i]) return i;
@@ -187,6 +210,7 @@ void Load(const void* table) {
     const toml::table* h = t["hotas"].as_table();
     std::lock_guard lock(g_lock);
     g_cfg = Defaults();
+    g_player_moves.Reset();
     g_name[0].clear();
     g_name[1].clear();
     g_scan = 0;
@@ -230,22 +254,20 @@ void Load(const void* table) {
             const toml::array* arr = val.as_array();
             if (target < 0 || !arr) continue;
             for (const auto& v : *arr) {
-                int src = 0, btn = -1;
-                if (auto n = v.value<int64_t>()) btn = *n >= 0 && *n < kMaxButtons ? int(*n) : -1;
-                else if (auto s = v.value<std::string>()) {
-                    // "device:button", both whole numbers
-                    const char* e = s->data() + s->size();
-                    int d = 0, b = 0;
-                    auto r1 = std::from_chars(s->data(), e, d);
-                    if (r1.ec == std::errc() && r1.ptr < e && *r1.ptr == ':') {
-                        auto r2 = std::from_chars(r1.ptr + 1, e, b);
-                        if (r2.ec == std::errc() && r2.ptr == e && d >= 1 && d <= kSources && b >= 0 && b < kMaxButtons) {
-                            src = d - 1;
-                            btn = b;
-                        }
-                    }
-                }
-                if (btn >= 0) g_cfg.buttons.push_back({target, src, btn});
+                int src, btn;
+                if (ParseButton(v, src, btn)) g_cfg.buttons.push_back({target, src, btn});
+            }
+        }
+    }
+    g_cfg.maneuvers.clear();  // [hotas.maneuvers]: maneuver name = [buttons], like [hotas.buttons]
+    if (const toml::table* mt = (*h)["maneuvers"].as_table()) {
+        for (const auto& [key, val] : *mt) {
+            int id = maneuver::FromKey(key.str());
+            const toml::array* arr = val.as_array();
+            if (id < 0 || !arr) continue;
+            for (const auto& v : *arr) {
+                int src, btn;
+                if (ParseButton(v, src, btn)) g_cfg.maneuvers.push_back({id, src, btn});
             }
         }
     }
@@ -291,6 +313,16 @@ void Save(void* table) {
         }
         h.insert_or_assign("buttons", std::move(bt));
     }
+    if (!g_cfg.maneuvers.empty()) {
+        toml::table mt;
+        for (int i = 0; i < maneuver::kCount; i++) {
+            toml::array arr;
+            for (const ButtonBinding& b : g_cfg.maneuvers)
+                if (b.target == i) arr.push_back(std::to_string(b.src + 1) + ":" + std::to_string(b.button));
+            if (arr.size()) mt.insert_or_assign(maneuver::Key(i), std::move(arr));
+        }
+        if (mt.size()) h.insert_or_assign("maneuvers", std::move(mt));
+    }
     if (h.size()) t.insert_or_assign("hotas", std::move(h));
     else t.erase("hotas");
 }
@@ -305,6 +337,10 @@ void Pad(int port, input::Pad& pad) {
     SDL_UnlockJoysticks();
     g_cfg.deadzone = int(g_deadzone);
     Map(r, g_cfg, pad);
+    if (!r[0].present && !r[1].present) g_player_moves.Reset();  // unplugged: a move does not carry on
+    bool held[maneuver::kCount];
+    HeldManeuvers(r, g_cfg, held);
+    g_player_moves.Update(held, pad);
 }
 
 }  // namespace hotas

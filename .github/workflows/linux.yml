@@ -1,0 +1,39 @@
+# Compile check of the Linux build. No game data: the game's code is replaced by a stand-in (tools/ci_linux.sh), so this
+# catches code that no longer compiles on Linux, not behaviour.
+name: linux
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - name: Packages (compiler and the headers SDL3 needs)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-18 ninja-build libasound2-dev libpulse-dev libdbus-1-dev libudev-dev \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxkbcommon-dev \
+            libwayland-dev wayland-protocols libdrm-dev libgbm-dev libegl-dev libgl-dev libgles-dev libxtst-dev
+      - name: DirectX Shader Compiler (pinned release, checked)
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/dxc.tar.gz" \
+            https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.8.2505.1/linux_dxc_2025_07_14.x86_64.tar.gz
+          echo "f2213da1fc99dc8778c8823078e16ba97c7f80f86a1d4520ab1adf4b462bc48c  $RUNNER_TEMP/dxc.tar.gz" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/dxc"
+          tar -xzf "$RUNNER_TEMP/dxc.tar.gz" -C "$RUNNER_TEMP/dxc"
+      - name: Compile
+        env:
+          CC: clang-18
+          CXX: clang++-18
+        run: CS_DXC_ROOT="$RUNNER_TEMP/dxc" tools/ci_linux.sh

@@ -73,7 +73,12 @@ sources. Tools in `tools/`: `extract_xiso.py` (disc images), `xbe_info.py` (exec
 - [Xbox XBE Recomp](https://github.com/TGP482/XboxXBERecomp) by TGP482, the recompiler and runtime, with fixes from
   its open pull requests by maxscipio (XDK 5659 signatures, read from this game), paulohenriquesn and
   yacineolivier-maker.
+- toiletduk, who asked for VR (issue #23 on the PC port); the OpenXR headset output uses the Khronos OpenXR headers and loader
+  (Apache-2.0).
+- victoria4dx, who wrote the stereoscopic 3D mode (experimental, off by default; side by side, over under and
+  LeiaSR outputs), pull request #22 on the PC port and #1 on its SDK fork.
 - crazyriddler's frame rate patches for this game in xbased, which the frame rate unlock follows.
+- Shagg's SkyRoad (MIT, https://gitlab.com/shagg88/skyroad): the ideas and function addresses behind the draw distance setting and the widescreen view-box fix (the game culls with its own 4:3 box); the code here is written fresh against this port.
 - xemu issue [#2902](https://github.com/xemu-project/xemu/issues/2902) and abaire's fix, which diagnosed the menu
   text; the earlier recomps of this game by saironbusatto and sp00nznet, whose notes were checked against this one.
 - [darkuni's recomp menus](https://github.com/darkuni/outrun-arcade-recomp) (MIT), by way of the Blitz recomps,

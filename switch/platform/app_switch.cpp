@@ -217,6 +217,7 @@ float PresentAspect() { return 16.0f / 9.0f; }
 
 std::filesystem::path ExeDir() { return "sdmc:/switch/crimsonskies"; }
 int Instance() { return 0; }
+Renderer DefaultRenderer() { return Renderer::Vulkan; }  // unread: this port has the one
 void* Window() { return nullptr; }
 
 bool OpenSplash() { return false; }
@@ -234,6 +235,7 @@ std::recursive_mutex& UiLock() {
 
 // the swapchain paces presents to the display, the game its own frames
 void Pace() {}
+void WaitForFocus() {}  // the system stops a game in the background itself
 
 // no overlay draws notes on the Switch yet: the log has them
 void PostNote(const std::string& text, bool) { LOGI("note: %s", text.c_str()); }

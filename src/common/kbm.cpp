@@ -11,6 +11,8 @@
 // input_device: Auto lets both work and keeps a controller's rumble off while the keyboard and mouse were used last;
 // Controller turns the keyboard and mouse off; Keyboard and mouse keeps the controller's rumble off.
 #include "kbm.h"
+#include "maneuver.h"
+#include "quit_box.h"
 
 #define NOMINMAX
 #include <windows.h>
@@ -44,44 +46,7 @@ enum : int {
     kDoubleBarrelCw, kDoubleBarrelCcw, kActionCount
 };
 
-// The maneuver keys play what the game reads as that maneuver: a click of the right stick (R3, the game only takes
-// maneuvers in a short window after it) and the stick moves (left stick, right stick; up is +1, down -1). A step with
-// hold set lasts at least ms, as long as the key is held, and as long as the first move plays (the game picks the
-// follow-up, the double or loop part, from the sticks in its last 0.5 s, up to its very end; see PlaneManeuver), at
-// most kHoldMax; the others last exactly ms, so a "push" key held down doesn't turn into the "hold" maneuver.
-struct Step {
-    int ms;
-    bool hold;
-    float lx, ly, rx, ry;
-};
-struct Maneuver {
-    int action;
-    Step steps[4];
-    int count;
-};
-// the "hold" maneuvers (double snaps, double barrels, back stall loop, yo-yo) fell back to the plain one when the key
-// was only tapped (reported on r/recomps by Plenty_Group6674): a fixed hold ended before the first move did, so a tap
-// now holds until the first move has ended. kHold covers the moment before
-// the first move starts.
-constexpr int kPush = 200, kHold = 400, kHoldMax = 5000;
-const Maneuver kManeuvers[] = {
-    {kSplitS, {{kPush, false, 0, 1, 0, 1}}, 1},
-    {kSnapTurn, {{kPush, false, 0, 1, 0, -1}}, 1},
-    {kPowerClimb, {{kPush, false, 0, -1, 0, 1}}, 1},
-    // hold the left stick down, push the right stick up, then push the left stick down again
-    {kBackStallLoop, {{kPush, false, 0, -1, 0, 1}, {kHold, true, 0, -1, 0, 0}, {150, false, 0, 0, 0, 0},
-                      {kPush, false, 0, -1, 0, 0}}, 4},
-    // the left stick down, then held up as the nose rises, with the right stick up
-    {kYoYo, {{kPush, false, 0, -1, 0, 1}, {kHold, true, 0, 1, 0, 1}}, 2},
-    {kSnapRollLeft, {{kPush, false, -1, 0, -1, 0}}, 1},
-    {kSnapRollRight, {{kPush, false, 1, 0, 1, 0}}, 1},
-    {kDoubleSnapLeft, {{kHold, true, -1, 0, -1, 0}}, 1},
-    {kDoubleSnapRight, {{kHold, true, 1, 0, 1, 0}}, 1},
-    {kBarrelCw, {{kPush, false, -1, 0, 1, 0}}, 1},
-    {kBarrelCcw, {{kPush, false, 1, 0, -1, 0}}, 1},
-    {kDoubleBarrelCw, {{kHold, true, -1, 0, 1, 0}}, 1},
-    {kDoubleBarrelCcw, {{kHold, true, 1, 0, -1, 0}}, 1},
-};
+static_assert(kActionCount - kImmelmann == maneuver::kCount, "the maneuver actions follow maneuver::Id");
 
 std::vector<Action> Defaults() {
     return {
@@ -276,14 +241,14 @@ bool Message(void* hwnd, uint32_t msg, uintptr_t wp, intptr_t lp, intptr_t* resu
             UINT size = sizeof ri;
             if (GetRawInputData(reinterpret_cast<HRAWINPUT>(lp), RID_INPUT, &ri, &size, sizeof(RAWINPUTHEADER)) !=
                     UINT(-1) &&
-                ri.header.dwType == RIM_TYPEMOUSE && !(ri.data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE)) {
+                !quit_box::Open() && ri.header.dwType == RIM_TYPEMOUSE && !(ri.data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE)) {
                 g_dx += ri.data.mouse.lLastX;
                 g_dy += ri.data.mouse.lLastY;
             }
             return false;  // DefWindowProc cleans up
         }
         case WM_SETCURSOR:
-            if (LOWORD(lp) == HTCLIENT && Front()) {
+            if (LOWORD(lp) == HTCLIENT && Front() && !quit_box::Open()) {
                 SetCursor(nullptr);
                 *result = TRUE;
                 return true;
@@ -302,7 +267,7 @@ bool Message(void* hwnd, uint32_t msg, uintptr_t wp, intptr_t lp, intptr_t* resu
         default: {
             // the game in front: the cursor hidden (the game has no use for it, with any input_device), and kept in the
             // window while the keyboard and mouse are in use
-            bool hide = Front();
+            bool hide = Front() && !quit_box::Open();  // the box's buttons take clicks
             bool clip = hide && On();
             g_hide = hide;
             if (clip && !g_clipped) Clip(w, true);
@@ -316,22 +281,10 @@ bool Message(void* hwnd, uint32_t msg, uintptr_t wp, intptr_t lp, intptr_t* resu
     }
 }
 
-// when a human player's plane last had a first move playing (ms, 0 never). One for all
-// players: in split-screen another player's move can stretch a hold, up to kHoldMax.
-static std::atomic<int64_t> g_waiting_ms{0};
+void PlaneManeuver(bool waiting) { maneuver::PlaneWaiting(waiting); }
 
-void PlaneManeuver(bool waiting) {
-    if (waiting) g_waiting_ms.store(NowMs(), std::memory_order_relaxed);
-}
-
-// the plane hook runs every frame (paused, it doesn't: the hold ends)
-static bool Waiting(int64_t now_ms) { return now_ms - g_waiting_ms.load(std::memory_order_relaxed) < 150; }
-
-// the maneuver being played, if any
-static const Maneuver* playing = nullptr;
-static int64_t step_since = 0, started = 0;
-static int step = 0;
-static bool was_down[kActionCount] = {};
+// the keyboard's maneuvers
+static maneuver::Player g_maneuvers;
 
 void Pad(int port, input::Pad& p) {
     using namespace std::chrono;
@@ -349,9 +302,11 @@ void Pad(int port, input::Pad& p) {
     // every alt-tab, popup or relaunch whose new window didn't get the focus (reported on r/recomps by
     // Plenty_Group6674)
     p.connected = true;
-    if (!Front()) {
+    // behind the quit box too: its keys come as window messages, and no flight key or mouse motion may pick or
+    // confirm there or carry on after it
+    if (!Front() || quit_box::Open()) {
         g_sx = g_sy = 0;
-        playing = nullptr;  // a maneuver doesn't carry on after the window comes back
+        g_maneuvers.Reset();  // a maneuver doesn't carry on after the window comes back
         return;
     }
     bool used = dx != 0 || dy != 0;
@@ -386,41 +341,10 @@ void Pad(int port, input::Pad& p) {
     p.rx = Merge(p.rx, Axis(rx));
     p.ry = Merge(p.ry, Axis(ry));
 
-    // Immelmann: both sticks pulled back, then the right stick clicked (R3) while they are held
-    static int64_t immelmann_since = -1;
-    if (Down(kImmelmann)) {
-        if (immelmann_since < 0) immelmann_since = now_ms;
-        p.ly = Axis(-1.0f);
-        p.ry = Axis(-1.0f);
-        if (now_ms - immelmann_since >= 100) p.buttons |= uint16_t(1u << 7);  // the click a moment after the sticks
-    } else {
-        immelmann_since = -1;
-    }
-
-    // the other maneuvers: a press starts the maneuver's stick moves, which then play out on their own
-    for (const Maneuver& m : kManeuvers) {
-        bool d = Down(m.action);
-        if (d && !was_down[m.action] && !playing) {
-            playing = &m;
-            step = 0;
-            step_since = started = now_ms;
-        }
-        was_down[m.action] = d;
-    }
-    while (playing) {
-        const Step& s = playing->steps[step];
-        int64_t t = now_ms - step_since;
-        if (t < s.ms || (s.hold && t < kHoldMax && (Down(playing->action) || Waiting(now_ms)))) {
-            p.lx = Axis(s.lx);
-            p.ly = Axis(s.ly);
-            p.rx = Axis(s.rx);
-            p.ry = Axis(s.ry);
-            if (now_ms - started < 100) p.buttons |= uint16_t(1u << 7);  // R3 clicked as the sticks move
-            break;
-        }
-        step_since = s.hold ? now_ms : step_since + s.ms;  // a held step ends now, at the key's release
-        if (++step >= playing->count) playing = nullptr;
-    }
+    // the maneuver keys: the Immelmann (sticks back, then R3) and the moves that play out on their own
+    bool held[maneuver::kCount];
+    for (int i = 0; i < maneuver::kCount; i++) held[i] = Down(kImmelmann + i);
+    g_maneuvers.Update(held, p);
 
     // A B X Y black white LT RT
     auto press = [&](int i, bool on) {

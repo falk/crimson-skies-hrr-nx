@@ -1,0 +1,67 @@
+# OpenXR output: known-blockers survey (2026-12-15)
+
+Read-only web survey for `docs/openxr-plan.md`. Sources are web pages fetched through a summarising tool, so wording is second-hand:
+anything marked **unverified** was not read at the source. Licences were read from the licence file where noted.
+
+## (a) Existing projects
+
+| Project | What it does / how it reaches OpenXR | Licence (file read?) | Use |
+|---|---|---|---|
+| [UEVR](https://github.com/praydog/UEVR) | Injects VR into Unreal 4.8-5.4 games, OpenVR and OpenXR, hooks the engine camera for 6DOF. D3D11/D3D12 submit path: not stated on the page (not verified). | [LICENSE](https://github.com/praydog/UEVR/blob/master/LICENSE) is only "Copyright (c) 2022-2025 praydog. All rights reserved." No grant. | Ideas only (no licence = all rights reserved). Do not copy code. |
+| [BotW-BetterVR](https://github.com/Crementif/BotW-BetterVR) (Cemu fork) | Cemu fork emits stereo draws, C++ module for head/controller, assembly patches to game code. Vulkan only (needs a Vulkan-capable OpenXR runtime). Camera hook method not described on the page. | MIT per README (Cemu itself MPL 2.0); LICENSE file text not opened. | Closest analogue for "steer a console game camera". Read its source for the camera patches (MIT, so code reusable with credit once the file is confirmed). Their README says Link over Quest is poor and recommends ALVR, Virtual Desktop or Steam Link ([same page](https://github.com/Crementif/BotW-BetterVR)). |
+| [dolphinXR](https://github.com/iChris4/dolphinXR) | Dolphin fork, VR on Windows over D3D11, D3D12, Vulkan, OpenGL backends. Submit method not stated on the page. | GPLv2+ per README ([repo](https://github.com/iChris4/dolphinXR)). | Ideas only. D3D12 is one of its backends, so its D3D12 swapchain copy is worth reading (as a reader, not copying). |
+| Dolphin upstream [PR #12564 "OpenXR - Basic integration for Meta Quest"](https://emulation.gametechwiki.com/index.php/Virtual_reality) | Old PR #8380 (2019) never merged; 2024 Quest attempt. Merge state **unverified** (could not open the PRs). | GPL | Ideas only. |
+| [OpenXR-Vk-D3D12](https://github.com/mbucchia/OpenXR-Vk-D3D12) (mbucchia) | API layer: imports D3D12 swapchain images into Vulkan so Vulkan apps run on D3D12-only runtimes; a fence goes into the queue shared with the runtime at submit. | MIT per page (file not opened). | Shows the shared-queue/fence handoff pattern; not needed for us (we are D3D12 already). |
+| [OpenXR-Toolkit](https://github.com/mbucchia/OpenXR-Toolkit) | API layer: upscaling, foveation, etc. on existing OpenXR apps. Could sit on top of our output as a player option. | MIT per page (file not opened). | Idea: it is a layer, so it needs nothing from us. |
+| HookshotVR (VR fork of the static-recomp Hookshot) | Third-person mode keeps the game camera; stereo mode had rendering issues; Quest Link/Air Link users reported a doubled flat picture, fix unconfirmed ([vr.org, 2026-11-24](https://vr.org/articles/ocarina-of-time-vr-mod-hookshotvr-switch-2-remake-first-person-2026)). The article removed the links; no repo URL, licence unknown. | unknown | Surprise: a recomp VR fork already hit a Link-specific display fault. Watch for the same with a quad/stereo layout. |
+| Shipwright-VR, HaloCEVR, PreyVR | Decomp/reverse-engineered VR mods surfaced by search ([search result list](https://github.com/LivingFray/HaloCEVR)). Not opened; licences and methods **unverified**. | unverified | Only if phase 2 needs more camera-hook examples. |
+| Xenia, RPCS3, PCSX2 | No native OpenXR found in the [emulation wiki VR table](https://emulation.gametechwiki.com/index.php/Virtual_reality) (RPCS3 row "TBD", Xenia none; PCSX2 not listed). Wiki is dated; **unverified** against the repos. | n/a | Nothing to reuse. |
+
+No existing open-source project was found that does exactly "D3D12 game already rendering two eye textures, show as quad layer".
+The Khronos `hello_xr` sample ([OpenXR-SDK-Source](https://github.com/KhronosGroup/OpenXR-SDK-Source)) is the standard D3D12 reference (Apache-2.0 via the SDK repo; its folder was not opened).
+
+## (b) Khronos SDK and loader facts
+
+| Item | Fact | Source | Take / write |
+|---|---|---|---|
+| SDK licence | Apache-2.0 ([LICENSE](https://github.com/KhronosGroup/OpenXR-SDK/blob/main/LICENSE), read; no other licences mentioned in it). Per-file SPDX headers in the loader were not checked. | link | Take headers; credit in THIRD_PARTY_NOTICES. |
+| D3D12 enable | `XR_KHR_D3D12_enable`: enable the extension at `xrCreateInstance`; call `xrGetD3D12GraphicsRequirementsKHR` (gives `adapterLuid` and minimum feature level) **before** `xrCreateSession`; create the D3D12 device on that LUID; bind `XrGraphicsBindingD3D12KHR{device, queue}` in the session create chain. Swapchain images come back as `XrSwapchainImageD3D12KHR` resources. From memory of the spec; the spec chapter fetch failed (page too large, raw adoc 404), so details are **unverified**. Spec: [registry](https://registry.khronos.org/OpenXR/specs/1.1/html/xrspec.html). | spec | Write own; check with spec before coding. Open question: our game's device is already created on the default adapter, so the LUID must match (single-GPU PC, likely fine). |
+| Quad with per-eye images | `XrCompositionLayerQuad` has `eyeVisibility` (LEFT/RIGHT/BOTH); submit two quad layers with the same pose/size, one LEFT and one RIGHT, each with its own swapchain subimage. Stated from memory; page fetch failed, **unverified**. | spec layers chapter | Write own. |
+| Format | Spec says sRGB data must use an sRGB format such as `DXGI_FORMAT_R8G8B8A8_UNORM_SRGB`; avoid linear 8-bit in a swapchain (banding). Enumerate with `xrEnumerateSwapchainFormats` and pick the runtime's first supported ([Khronos spec text via search](https://registry.khronos.org/OpenXR/specs/1.1/man/html/xrEnumerateSwapchainFormats.html), [Microsoft guide](https://learn.microsoft.com/en-us/windows/mixed-reality/develop/native/openxr-best-practices)). Microsoft: request the sRGB swapchain format but, if the shader already converts, create the render-target view in the linear format to avoid double gamma. | links | Take guidance; check what our eye targets hold. |
+| Loader at run time | Windows loader file is `openxr_loader.dll`; `LoadLibrary` + `GetProcAddress("xrGetInstanceProcAddr")` then everything else through it is the standard way (the loader spec lists "direct exports / indirect linking" in section 3.1; text not read: 955 KB page, only the first 100 KB seen, [loader spec](https://registry.khronos.org/OpenXR/specs/1.1/loader.html)). **Unverified** in detail. | link | Write own; ship the loader DLL beside the exe (Apache-2.0). |
+| Runtime selection | Loader reads `HKLM\SOFTWARE\Khronos\OpenXR\1` value `ActiveRuntime` (path to a runtime JSON); `XR_RUNTIME_JSON` env var can override ([search summary of loader spec](https://registry.khronos.org/OpenXR/specs/1.0/loader.html)). Oculus example path `C:\Program Files\Oculus\Support\oculus-runtime\oculus_openxr_64.json` comes from a third-party [gist](https://gist.github.com/demonixis/a87862aed0a955f160dbbfb28cadd43f), not Meta. Meta's own app has a "set Meta Horizon Link as active OpenXR runtime" button (not verified on a page). | links | Do not change the registry from the game; detect and tell the player (log the runtime name from `xrGetInstanceProperties`). |
+| Meta runtime | Needs Oculus PC runtime v19 or later; known: `XR_EXT_debug_utils` not implemented, action spaces keep tracking when inactive ([Meta OpenXR for PC](https://developers.meta.com/horizon/documentation/native/pc/dg-openxr/)). The page gave no D3D12 or format guidance. | link | Note only. |
+
+## (c) Quest Link / Air Link on Windows
+
+| Blocker | Who hit it | Source | Take / write |
+|---|---|---|---|
+| NVIDIA driver freeze ("Link may freeze") | Many Link users. Starts with driver 595.71 ([vr.org, 2026-11-05](https://vr.org/articles/nvidia-621-01-quest-link-freeze-233-days-steamvr-2-19-1-steam-link-2026)). Search snippets of [Meta's help page](https://www.meta.com/en-gb/help/quest/294035639100350/) say 595.71 to 621.13 are affected and 621.14 or newer fixes it; the page itself returned only its title, so the exact range is **unverified**. vr.org says 621.01's notes list "stream may freeze when connected over USB" as fixed; the same article says Meta still advised older drivers. | links | **Surprise: the maintainer's driver 621.47 is newer than 621.14, so the warning may be stale or may still apply. Test before rolling back.** |
+| Workarounds other than rollback | Roll back to 591.86 (Jan 27) stops it; disabling Sliced Encoding makes it rarer but does not stop it; Steam Link avoids Link ([vr.org](https://vr.org/articles/nvidia-621-01-quest-link-freeze-233-days-steamvr-2-19-1-steam-link-2026)). Forum posts say 596.21 and 610.47 still froze ([Meta forum thread](https://communityforums.atmeta.com/discussions/PairingConnection/meta-link-freezes-after-a-few-seconds/1368382); anecdotal). Air Link is not named in the fix note. | links | Document in README; no code workaround. |
+| xrWaitFrame blocks by design | Meta: under OpenXR, PhaseSync is always on and `xrWaitFrame` does frame sync and latency optimisation; waits can lengthen when you miss frames, runtime throttles for ASW ([Meta blog](https://developers.meta.com/horizon/blog/a-vr-frames-life/), [UE forum](https://forums.unrealengine.com/t/openxr-long-wait-times-causing-lag/1286629)). Not specific to a D3D12 app with its own timer; no source found for that. | links | Own design: run `xrWaitFrame`/`BeginFrame`/`EndFrame` on a separate thread, re-submit the latest eye pair every headset frame (the quad layer reprojects it), never block the game thread on the headset. Verify by log: submits per second vs headset rate. |
+| Wired Link, ASW stutter in one eye | One developer, [Meta forum](https://communityforums.atmeta.com/discussions/dev-pcvr/wired-oculus-link-stutter-only-in-the-right-eye-while-asw-is-triggering/1136351) (anecdote, unresolved). | link | Watch for it in tests. |
+| Per-eye resolution | No Meta figure found. Microsoft's rule: use `recommendedImageRectWidth/Height` from `xrEnumerateViewConfigurationViews` ([Microsoft](https://learn.microsoft.com/en-us/windows/mixed-reality/develop/native/openxr-best-practices)). For a quad layer the image size is ours to choose (game eye size), so the recommendation matters less. | link | Pick the game's eye size, scale quad to match; no Quest-specific numbers found. |
+| Quad layers cost | Microsoft warns extra layers beyond one projection layer force runtime post-processing on HoloLens ([same page](https://learn.microsoft.com/en-us/windows/mixed-reality/develop/native/openxr-best-practices)). HoloLens-specific; desktop Link cost not found. | link | Fine for cinema mode; measure. |
+| Link rendering quality | BetterVR says Link can produce black wavy artifacts and poor interpolation even wired and recommends ALVR, Virtual Desktop or Steam Link ([BetterVR](https://github.com/Crementif/BotW-BetterVR)). HookshotVR users saw a doubled flat image on Meta's PC software ([vr.org](https://vr.org/articles/ocarina-of-time-vr-mod-hookshotvr-switch-2-remake-first-person-2026)). | links | Treat as risk for the maintainer's test; Virtual Desktop and SteamVR OpenXR are alternative runtimes our code should also work with. |
+
+## (d) Steering a console game's camera from a head pose
+
+Only brief leads, nothing deep:
+- BotW-BetterVR patches the Wii U game's code (assembly patches plus a C++ module), and offers a third-person mode ([README](https://github.com/Crementif/BotW-BetterVR)). Method not described on the README page; read its source.
+- HookshotVR (static recomp) kept the game's own camera for third-person and made first person a separate mode ([vr.org](https://vr.org/articles/ocarina-of-time-vr-mod-hookshotvr-switch-2-remake-first-person-2026)).
+- UEVR hooks the engine's camera ([README](https://github.com/praydog/UEVR)), but licence blocks code reuse.
+- Not found: any recomp project that steers a fixed-function-era Xbox game's view matrix. For us the view matrix is likely built in generated code or fed to the shader constants; the cheapest hook is at the draw (vertex-shader constant upload), where the renderer already applies the per-eye shift (`StereoX`), so a head rotation could be applied there without touching generated code. Our own idea, untested.
+
+## Open questions
+
+1. Exact spec details (D3D12 binding, quad `eyeVisibility`, dynamic loader entry) need a direct read of the Khronos spec before coding; my fetch of those pages failed.
+2. Does driver 621.47 really still freeze Link? Meta's page was not readable; a 5-minute test beats a rollback.
+3. Does our D3D12 queue need to be the one given to `XrGraphicsBindingD3D12KHR`? (Probably our main direct queue; copies run on it.)
+4. Which OpenXR runtime does the maintainer have active (Meta Horizon Link, Virtual Desktop, SteamVR)? Behaviour differs.
+5. Is `hello_xr` D3D12's folder licence also Apache-2.0? Assumed from the repo licence, not checked.
+
+## Surprises
+
+- Maintainer's driver 621.47 is above Meta's stated fix version (621.14), so the "freeze" caveat in the plan may not apply.
+- A recomp-based VR fork (HookshotVR) hit a doubled flat image only on Meta's PC software; a second reason to log runtime name and test the quad layout on Link early.
+- UEVR, the best-known injector, has no licence grant: ideas only.

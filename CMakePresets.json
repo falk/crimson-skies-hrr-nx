@@ -15,6 +15,21 @@
             },
             "condition": {"type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows"}
         },
+        {
+            "name": "linux-base",
+            "hidden": true,
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/out/build/${presetName}",
+            "cacheVariables": {
+                "CMAKE_C_COMPILER": "clang",
+                "CMAKE_CXX_COMPILER": "clang++",
+                "CMAKE_C_FLAGS": "-march=x86-64-v2",
+                "CMAKE_CXX_FLAGS": "-march=x86-64-v2"
+            },
+            "condition": {"type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux"}
+        },
+        {"name": "linux-release", "displayName": "Linux Release (headless M0)", "inherits": "linux-base",
+         "cacheVariables": {"CMAKE_BUILD_TYPE": "Release"}},
         {"name": "debug", "displayName": "Debug", "inherits": "base",
          "cacheVariables": {"CMAKE_BUILD_TYPE": "Debug"}},
         {"name": "release", "displayName": "Release", "inherits": "base",
@@ -25,6 +40,7 @@
     "buildPresets": [
         {"name": "debug", "configurePreset": "debug"},
         {"name": "release", "configurePreset": "release"},
-        {"name": "relwithdebinfo", "configurePreset": "relwithdebinfo"}
+        {"name": "relwithdebinfo", "configurePreset": "relwithdebinfo"},
+        {"name": "linux-release", "configurePreset": "linux-release"}
     ]
 }

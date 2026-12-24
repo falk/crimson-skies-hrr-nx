@@ -15,6 +15,7 @@
 #include <windows.h>
 #else
 #include <fcntl.h>
+#include <cerrno>
 #include <unistd.h>
 #endif
 
@@ -89,8 +90,14 @@ uint32_t Disc::ReadAt(uint64_t at, void* out, uint32_t len) const {
     mem::UnlockBounce();
     return done;
 #else
-    ssize_t got = pread(int(file_), out, len, off_t(at));
-    return got > 0 ? uint32_t(got) : 0;
+    uint32_t done = 0;
+    while (done < len) {
+        ssize_t n = pread(int(file_), static_cast<uint8_t*>(out) + done, len - done, off_t(at + done));
+        if (n < 0 && errno == EINTR) continue;  // interrupted by a signal: ask again
+        if (n <= 0) break;                      // 0 is the end of the file
+        done += uint32_t(n);
+    }
+    return done;
 #endif
 }
 
@@ -99,12 +106,17 @@ bool Disc::Open(const std::filesystem::path& path, std::string& error) {
 #ifdef _WIN32
     file_ = intptr_t(CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr));
 #else
-    file_ = open(path.c_str(), O_RDONLY);
+    file_ = open(path.c_str(), O_RDONLY | O_CLOEXEC);
 #endif
     if (file_ == -1) {
         error = "cannot open the file";
         return false;
     }
+    return OpenVolume(error);
+}
+
+// the volume descriptor and the folders, once the file is open
+bool Disc::OpenVolume(std::string& error) {
     for (uint64_t base : kPartitions) {
         uint8_t volume[kSector];
         if (ReadAt(base + kVolume, volume, kSector) != kSector || std::memcmp(volume, kMagic, kMagicSize) != 0 ||

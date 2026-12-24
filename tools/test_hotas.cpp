@@ -8,6 +8,7 @@
 #include <toml++/toml.hpp>
 
 #include "../src/common/hotas.cpp"
+#include "../src/common/maneuver.cpp"
 
 static int g_fail = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); g_fail++; } } while (0)
@@ -133,6 +134,75 @@ a = [9999999999, -1, "7:3", "1:70", "2:3junk", "2:99999999999", "2:3"]
     CHECK(hotas::g_cfg.buttons.size() == 12 && hotas::g_name[0].empty() && hotas::g_name[1].empty());
 }
 
+// [hotas.maneuvers]: buttons that play the keyboard's maneuvers (Immelmann, rolls ...)
+static void ManeuverTests() {
+    toml::table t = toml::parse(R"(
+[hotas.maneuvers]
+immelmann = [4]
+barrel_cw = ["2:7", 9999999999, "x", -3]
+snap_roll_left = [1]
+not_a_move = [2]
+)");
+    hotas::Load(&t);
+    CHECK(hotas::g_cfg.maneuvers.size() == 3);
+    {  // saved back, and loaded again unchanged
+        toml::table out;
+        hotas::Save(&out);
+        CHECK(out["hotas"]["maneuvers"]["immelmann"].as_array() != nullptr);
+        CHECK(!out["hotas"]["maneuvers"].as_table()->contains("not_a_move"));
+        hotas::Load(&out);
+        CHECK(hotas::g_cfg.maneuvers.size() == 3);
+    }
+    hotas::Reading r[hotas::kSources];
+    r[0].present = true;
+    r[0].buttons = 1ull << 4;
+    bool held[maneuver::kCount];
+    hotas::HeldManeuvers(r, hotas::g_cfg, held);
+    CHECK(held[maneuver::kImmelmann] && !held[maneuver::kBarrelCw] && !held[maneuver::kSnapRollLeft]);
+    r[0].buttons = 0;
+    r[1].present = true;  // the second device's button 7
+    r[1].buttons = 1ull << 7;
+    hotas::HeldManeuvers(r, hotas::g_cfg, held);
+    CHECK(held[maneuver::kBarrelCw] && !held[maneuver::kImmelmann]);
+    r[1].present = false;  // an unplugged device holds nothing
+    hotas::HeldManeuvers(r, hotas::g_cfg, held);
+    CHECK(!held[maneuver::kBarrelCw]);
+
+    maneuver::Player pl;
+    bool none[maneuver::kCount] = {};
+    input::Pad p;
+    pl.Update(none, p);
+    CHECK(p.ly == 0 && p.ry == 0 && !(p.buttons & 0x80));
+    bool im[maneuver::kCount] = {};
+    im[maneuver::kImmelmann] = true;  // both sticks back at once, R3 a moment later, while held
+    input::Pad a;
+    pl.Update(im, a);
+    CHECK(a.ly == -32767 && a.ry == -32767 && !(a.buttons & 0x80));
+    SDL_Delay(130);
+    input::Pad b;
+    pl.Update(im, b);
+    CHECK(b.ly == -32767 && b.ry == -32767 && (b.buttons & 0x80));
+    input::Pad c;
+    pl.Update(none, c);  // released: nothing is written
+    CHECK(c.ly == 0 && c.ry == 0 && !(c.buttons & 0x80));
+    bool bar[maneuver::kCount] = {};
+    bar[maneuver::kBarrelCw] = true;  // a press plays the move on its own, even when released at once
+    input::Pad d;
+    pl.Update(bar, d);
+    CHECK(d.lx == -32767 && d.rx == 32767 && (d.buttons & 0x80));
+    input::Pad e;
+    pl.Update(none, e);
+    CHECK(e.lx == -32767 && e.rx == 32767);
+    SDL_Delay(260);
+    input::Pad f;
+    pl.Update(none, f);
+    CHECK(f.lx == 0 && f.rx == 0 && !(f.buttons & 0x80));
+    CHECK(maneuver::FromKey("yo_yo") == maneuver::kYoYo && maneuver::FromKey("nope") == -1);
+    toml::table none2;
+    hotas::Load(&none2);
+    CHECK(hotas::g_cfg.maneuvers.empty());
+}
+
 static void SdlTests() {
     SDL_SetHint(SDL_HINT_JOYSTICK_THREAD, "0");
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
@@ -215,6 +285,7 @@ y = ["2:1"]
 int main() {
     MapperTests();
     LoadTests();
+    ManeuverTests();
     SdlTests();
     std::printf(g_fail ? "FAILED: %d\n" : "all hotas tests passed\n", g_fail);
     return g_fail != 0;

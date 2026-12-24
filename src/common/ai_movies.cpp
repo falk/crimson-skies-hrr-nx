@@ -28,6 +28,7 @@
 #include "gpu/texture.h"
 #include "gpu/texturedumper.h"
 #include "kernel/disc.h"
+#include "hud_art.h"
 #include "updater.h"
 
 namespace fs = std::filesystem;
@@ -392,7 +393,8 @@ namespace {
 // AI textures: every texture in the game's level bundles (the root *.bin files), upscaled into textures\ai\ under the
 // key the game gives it, so the renderer's texture pack draws it (sdk gpu/texturedumper).
 
-constexpr const char* kTexRecipe = "1: realesrgan-x4plus x4 then halved, alpha resized, ui_/hud_/data textures left out";
+constexpr const char* kTexRecipe = "5: small inputs padded, no frame pieces, age rating; plane tags; menu icons too; realesrgan-x4plus x4 then halved, alpha resized, other ui_/data textures left out; HUD icons smoothed x4, "
+    "HUD dials and crosshair upscaled x4, counter digits redrawn x4";
 constexpr uint32_t kTexChunk = 64;  // images per upscaler run: progress steps
 
 fs::path TexOut() { return app::ExeDir() / "textures" / "ai"; }
@@ -459,12 +461,13 @@ void ParseBundle(const std::vector<uint8_t>& d, std::vector<GameTexture>& out, s
     }
 }
 
-// menus, the HUD and data textures stay the game's: AI upscaling bends letters and changes data
+// menus and data textures stay the game's: AI upscaling bends letters and changes data. The HUD has its own list
+// (hud_art.h)
 const char* SkipByName(const std::string& name) {
     std::string n = Lower(name);
-    if (n.rfind("ui_", 0) == 0 || n.rfind("hud_", 0) == 0) return "menu or HUD";
+    if (n.rfind("ui_", 0) == 0 && hud_art::KindOf(n) == hud_art::Kind::Leave) return "menu";
+    if (n.rfind("hud_", 0) == 0 && hud_art::KindOf(n) == hud_art::Kind::Leave) return "other HUD";
     if (n.rfind("water!", 0) == 0 || n.find("mask") != std::string::npos) return "data";
-    if (n.rfind("esrb", 0) == 0) return "menu or HUD";
     if (n.size() > 7 && n.compare(n.size() - 7, 3, "_lm") == 0) return "light map";
     return nullptr;
 }
@@ -532,12 +535,35 @@ std::vector<GameTexture> FindTextures(std::string& error) {
     return out;
 }
 
-// the upscaled colour halved to 2x, with the original's alpha resized (cut-outs stay sharp-edged)
+// Real-ESRGAN turns very small pictures into noise: give them a border of their edge pixels (right and bottom)
+constexpr uint32_t kUpscaleMin = 96;
+void Pad(std::vector<uint8_t>& bgra, uint32_t& w, uint32_t& h) {
+    const uint32_t pw = std::max(w, kUpscaleMin), ph = std::max(h, kUpscaleMin);
+    if (pw == w && ph == h) return;
+    std::vector<uint8_t> out(size_t(pw) * ph * 4);
+    for (uint32_t y = 0; y < ph; y++)
+        for (uint32_t x = 0; x < pw; x++)
+            std::memcpy(&out[(size_t(y) * pw + x) * 4], &bgra[(size_t(std::min(y, h - 1)) * w + std::min(x, w - 1)) * 4], 4);
+    bgra = std::move(out);
+    w = pw, h = ph;
+}
+
+// the upscaled colour brought to 2x (the HUD to 4x), with the original's alpha resized (cut-outs stay sharp-edged)
 bool Finish(const GameTexture& t, const std::vector<uint8_t>& original, const fs::path& upscaled) {
     namespace td = gpu::texturedumper;
     std::vector<uint8_t> big, out, alpha;
-    uint32_t w4 = 0, h4 = 0, w2 = t.desc.width * 2, h2 = t.desc.height * 2;
-    if (!td::ReadBgra(upscaled, big, w4, h4) || !td::ScaleBgra(big, w4, h4, out, w2, h2)) return false;
+    uint32_t scale = hud_art::KindOf(Lower(t.name)) == hud_art::Kind::Upscale ? hud_art::kScale : 2;
+    uint32_t w4 = 0, h4 = 0, w2 = t.desc.width * scale, h2 = t.desc.height * scale;
+    if (!td::ReadBgra(upscaled, big, w4, h4)) return false;
+    // the border Pad gave a small picture goes again
+    const uint32_t cw = t.desc.width * 4, ch = t.desc.height * 4;
+    if (w4 > cw || h4 > ch) {
+        if (w4 < cw || h4 < ch) return false;
+        for (uint32_t y = 0; y < ch; y++) std::memmove(&big[size_t(y) * cw * 4], &big[size_t(y) * w4 * 4], cw * 4);
+        big.resize(size_t(cw) * ch * 4);
+        w4 = cw, h4 = ch;
+    }
+    if (!td::ScaleBgra(big, w4, h4, out, w2, h2)) return false;
     bool opaque = true, binary = true;
     for (size_t i = 3; i < original.size(); i += 4) {
         opaque &= original[i] == 255;
@@ -567,7 +593,23 @@ int MakeTextures() {
         return 0;
     }
     std::error_code gone;
-    if (fs::exists(TexOut() / "done.txt", gone)) fs::remove_all(TexOut(), gone);  // made by another recipe: again
+    bool stale = fs::exists(TexOut() / "done.txt", gone);
+    if (gone) {
+        Say("Could not look in %s.", TexOut().string().c_str());
+        return 1;
+    }
+    if (stale) {  // made by another recipe: again
+        // done.txt goes last: while any old picture is left, the next run clears again
+        std::vector<fs::path> old;
+        for (fs::directory_iterator it(TexOut(), gone), end; !gone && it != end; it.increment(gone))
+            if (it->path().filename() != "done.txt") old.push_back(it->path());
+        for (size_t i = 0; !gone && i < old.size(); i++) fs::remove_all(old[i], gone);
+        if (!gone) fs::remove(TexOut() / "done.txt", gone);
+        if (gone) {  // old pictures left behind would pass for this recipe's
+            Say("Could not remove the old AI textures in %s. Close the game and try again.", TexOut().string().c_str());
+            return 1;
+        }
+    }
     std::string error;
     std::vector<GameTexture> all = FindTextures(error);
     if (!error.empty()) {
@@ -587,18 +629,34 @@ int MakeTextures() {
     fs::create_directories(TexOut(), ec);
     std::vector<const GameTexture*> todo;
     std::map<std::string, int> skipped;
+    size_t done = 0, made = 0, failed = 0;
     for (const GameTexture& t : all) {
         uint32_t w = t.desc.width, h = t.desc.height;
         const char* why = SkipByName(t.name);
-        if (!why && std::max(w, h) <= 32) why = "tiny";
+        hud_art::Kind hud = hud_art::KindOf(Lower(t.name));
+        if (!why && hud == hud_art::Kind::Leave && std::max(w, h) <= 32) why = "tiny";
         if (!why && uint64_t(w) * h >= 1024ull * 1024) why = "already large";
+        if (!why && (hud == hud_art::Kind::Smooth || hud == hud_art::Kind::Digit) && std::max(w, h) > hud_art::kSmoothMax) why = "large HUD icon";
+        if (!why && hud != hud_art::Kind::Upscale && Lower(t.name).rfind("ui_", 0) == 0 && std::max(w, h) > hud_art::kSmoothMax) why = "menu";
         if (why) {
             skipped[why]++;
             continue;
         }
-        if (!fs::exists(TexOut() / td::NameOf(t.key, t.desc), ec)) todo.push_back(&t);
+        if (fs::exists(TexOut() / td::NameOf(t.key, t.desc), ec)) continue;
+        if (hud != hud_art::Kind::Smooth && hud != hud_art::Kind::Digit) {
+            todo.push_back(&t);
+            continue;
+        }
+        // flat HUD icons and the counter figures: enlarged here, no upscaler
+        std::vector<uint8_t> bgra;
+        if (!td::DecodeBgra(t.desc, t.level0.data(), bgra) ||
+            !td::WriteBgra(TexOut() / td::NameOf(t.key, t.desc),
+                           (hud == hud_art::Kind::Digit ? hud_art::Digit : hud_art::Smooth)(bgra, w, h), w * hud_art::kScale,
+                           h * hud_art::kScale))
+            failed++;
+        else
+            made++;
     }
-    size_t done = 0, made = 0, failed = 0;
     for (size_t first = 0; first < todo.size(); first += kTexChunk) {
         size_t last = std::min(todo.size(), first + kTexChunk);
         fs::path in = TexWork() / "in", up = TexWork() / "up";
@@ -619,13 +677,16 @@ int MakeTextures() {
                 failed++;
                 continue;
             }
-            if (const char* why = SkipByLook(bgra)) {
+            const char* why = hud_art::KindOf(Lower(t.name)) == hud_art::Kind::Leave ? SkipByLook(bgra) : nullptr;
+            if (why) {
                 skipped[why]++;
                 continue;
             }
             std::vector<uint8_t> opaque = bgra;  // the upscaler sees colour only
             for (size_t p = 3; p < opaque.size(); p += 4) opaque[p] = 255;
-            if (td::WriteBgra(in / td::NameOf(t.key, t.desc), opaque, t.desc.width, t.desc.height))
+            uint32_t pw = t.desc.width, ph = t.desc.height;
+            Pad(opaque, pw, ph);
+            if (td::WriteBgra(in / td::NameOf(t.key, t.desc), opaque, pw, ph))
                 chunk.emplace_back(&t, std::move(bgra));
             else
                 failed++;

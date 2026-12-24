@@ -43,7 +43,7 @@ elif [[ ${PROF:-0} == 1 || ${PROFILE:-0} == 1 ]]; then
     GXX="$GXX -DXBE_PROFILE=1"
 fi
 HOSTINC="-I$REPO/src/common -I$RT -I$GEN -I$H -I$H/compat -I$SW -I$DK -I$NX/include -I$TOML -DXBE_RAW_VERTICES=1
-    -DXBE_RENDER_THREAD=1 -include $H/compat/windows.h -include $SW/compat.h"
+    -include $H/compat/windows.h -include $SW/compat.h"
 UAMINC="-I$UAM/src/source -I$UAM/src/mesa-imported"
 
 # objects go in folders keyed by the compile line and every header, so no stale object survives a change of either
@@ -65,9 +65,10 @@ if [ "${HOST_ONLY:-0}" != 1 ]; then
     fi
 fi
 
-# host code: the SDK runtime without its Windows parts (window and settings, XInput, XAudio2, D3D12), the game's
+# host code: the SDK runtime without its Windows and Linux parts (window and settings, input, XAudio2, the PC renderers), the game's
 # portable hooks, this folder's platform layer and renderer
-SRC="$(ls "$RT"/*/*.cpp | grep -Ev '/runtime/app/|/core/input.cpp|/gpu/(d3d12|texturedumper|movies).cpp|/audio/xaudio2.cpp')
+SRC="$(ls "$RT"/*/*.cpp | grep -Ev '/runtime/(app|linux)/|/core/input.cpp|/audio/xaudio2.cpp' |
+         grep -Ev '/gpu/(backend_common|d3d11|d3d12|leiasr|movies|shader_builds|spirv|texturedumper|vulkan|vulkan_api|xr).cpp')
      $REPO/src/game/hooks.cpp $REPO/src/common/frame_rate.cpp $REPO/src/common/widescreen.cpp $REPO/src/common/feedback.cpp
      $REPO/src/common/view_cull.cpp $REPO/src/common/draw_distance.cpp
      $REPO/src/common/cheats.cpp $REPO/src/common/fast_math.cpp

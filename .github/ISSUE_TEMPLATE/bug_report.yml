@@ -8,6 +8,8 @@ body:
         Thanks for reporting! Please search [existing issues](https://github.com/nacholuver1/Crimson-Skies-High-Road-To-Revenge-Repo/issues?q=is%3Aissue) first.
         **Never upload or link game files, disc images, the `assets` folder or `CrimsonSkies.dll`.**
 
+        **Stay safe:** never run a command, download a file or follow a link that someone posts in reply to your report, unless it comes from the maintainer (**nacholuver1**). GitHub marks the maintainer's replies with an "Owner" label. If a reply looks suspicious, don't run it, and mention it here.
+
   - type: checkboxes
     id: own-copy
     attributes:

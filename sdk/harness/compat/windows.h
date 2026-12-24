@@ -1,6 +1,10 @@
 #pragma once
 // harness only: the Win32 names portable runtime and game files touch
+#include <chrono>
 #include <cstdint>
+#include <cstdio>
+#include <ctime>
+#include <string>
 
 typedef long HRESULT;
 typedef void* HANDLE;
@@ -18,6 +22,25 @@ typedef int BOOL;
 inline HMODULE GetModuleHandleW(const wchar_t*) { return nullptr; }
 inline void* GetProcAddress(HMODULE, const char*) { return nullptr; }
 inline HANDLE GetCurrentThread() { return nullptr; }
+inline uint64_t GetTickCount64() {
+    using namespace std::chrono;
+    return uint64_t(duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count());
+}
+// paths are UTF-8 here
+inline std::FILE* _wfopen(const char* path, const wchar_t* mode) {
+    return std::fopen(path, std::string(mode, mode + std::char_traits<wchar_t>::length(mode)).c_str());
+}
+
+struct SYSTEMTIME {
+    uint16_t wYear, wMonth, wDayOfWeek, wDay, wHour, wMinute, wSecond, wMilliseconds;
+};
+inline void GetLocalTime(SYSTEMTIME* t) {
+    std::time_t now = std::time(nullptr);
+    std::tm lt = {};
+    localtime_r(&now, &lt);
+    *t = {uint16_t(lt.tm_year + 1900), uint16_t(lt.tm_mon + 1), uint16_t(lt.tm_wday), uint16_t(lt.tm_mday),
+          uint16_t(lt.tm_hour), uint16_t(lt.tm_min), uint16_t(lt.tm_sec), 0};
+}
 
 // window messages and keys a game's GameInfo::message names; no window sends them here
 enum : uint32_t {

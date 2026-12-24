@@ -48,6 +48,10 @@ $d3dc = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\Redist\D3D\x64\d
     Select-Object -First 1
 if (-not $d3dc) { throw "d3dcompiler_47.dll not found in the Windows SDK's Redist\D3D\x64: install the Windows SDK" }
 Copy-Item $d3dc.FullName $stage
+# the Khronos OpenXR loader (Apache-2.0, built from the release-1.1.65 tag; the game loads it only when VR is asked for)
+$xrl = Join-Path $bin "openxr_loader.dll"
+if (-not (Test-Path $xrl)) { throw "openxr_loader.dll not found beside the built exe" }
+Copy-Item $xrl $stage
 foreach ($dll in "msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll") {
     Copy-Item (Join-Path $crt.FullName $dll) $stage
     Copy-Item (Join-Path $crt.FullName $dll) (Join-Path $stage "compiler")  # xbe_recomp.exe looks beside itself
@@ -68,6 +72,7 @@ $lic = Join-Path $stage "licenses"
 New-Item -ItemType Directory -Force $lic | Out-Null
 Copy-Item (Join-Path $root "LICENSE") (Join-Path $lic "crimson-skies-recomp.txt")
 Copy-Item (Join-Path $root "THIRD_PARTY_NOTICES.md") $lic
+Copy-Item (Join-Path $root "sdk\runtime\third_party\openxr\LICENSE") (Join-Path $lic "openxr.txt")
 Copy-Item (Join-Path $root "sdk\LICENSE") (Join-Path $lic "xboxxberecomp.txt")
 Copy-Item (Join-Path $root "sdk\THIRD_PARTY.txt") (Join-Path $lic "xboxxberecomp-third-party.txt")
 Copy-Item (Join-Path $compiler "LLVM-LICENSE.txt") (Join-Path $lic "llvm.txt")
@@ -82,7 +87,7 @@ foreach ($d in @(@("zydis-src", "zydis.txt"), @("tomlplusplus-src", "tomlplusplu
 $bad = Get-ChildItem $stage -Recurse -File | Where-Object {
     # .mp4/.png: AI cutscenes and textures, made from the game on a player's PC, are never shipped
     $_.Extension -in '.xbe', '.iso', '.xiso', '.bik', '.xmv', '.zip', '.bin', '.xbx', '.dll', '.mp4', '.png' -and
-    $_.Name -notin 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll', 'd3dcompiler_47.dll' -or
+    $_.Name -notin 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll', 'd3dcompiler_47.dll', 'openxr_loader.dll' -or
     $_.Name -eq 'settings.toml' -or $_.FullName -like '*\work\*' -or $_.FullName -like '*\generated\*' -or
     $_.Name -like 'x86_recomp*'
 }

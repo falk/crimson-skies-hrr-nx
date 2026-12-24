@@ -86,7 +86,17 @@ constexpr uint32_t kKernelThunkBase = 0xFE000000;
 
 namespace dispatch {
 
-#ifdef _WIN32
+#ifndef _WIN32
+// Linux and the Switch: the recompiled code is linked into the executable, its tables are plain symbols
+bool Load(const std::filesystem::path&) {
+    g_mappings = X86FuncMappings;
+    g_continuations = X86Continuations;
+    g_lo = X86CodeBase;
+    g_hi = X86CodeEnd;
+    g_entry = X86EntryPoint;
+    return true;
+}
+#else
 // the game code DLL and its tables; data comes by name, as the delay loaded imports carry only functions
 bool Load(const std::filesystem::path& dll) {
     HMODULE m = LoadLibraryW(dll.c_str());
@@ -297,16 +307,21 @@ uint32_t CallGuest(X86Context& ctx, uint32_t fn, const uint32_t* args, size_t co
 }  // namespace kernel
 
 namespace kernel {
-// return addresses found on the guest stack, the cheapest way to place a guest event
+std::vector<StackEntry> GuestStack(const X86Context& ctx, int words) {
+    std::vector<StackEntry> out;
+    for (int i = 0; i < words; i++) {
+        uint32_t offset = uint32_t(i) * 4;
+        if (!mem::IsCommitted(ctx.esp + offset)) break;
+        uint32_t v = R32(ctx.esp + offset);
+        if (dispatch::InCode(v)) out.push_back({offset, v});
+    }
+    return out;
+}
+
 void LogGuestStack(X86Context& ctx, int words) {
     LOGE("  eax %08X ecx %08X edx %08X ebx %08X esp %08X ebp %08X esi %08X edi %08X", ctx.eax, ctx.ecx, ctx.edx, ctx.ebx,
          ctx.esp, ctx.ebp, ctx.esi, ctx.edi);
-    for (int i = 0; i < words; i++) {
-        uint32_t a = ctx.esp + uint32_t(i) * 4;
-        if (!mem::IsCommitted(a)) break;
-        uint32_t v = R32(a);
-        if (dispatch::InCode(v)) LOGE("  [esp+%03X] %08X", i * 4, v);
-    }
+    for (const StackEntry& e : GuestStack(ctx, words)) LOGE("  [esp+%03X] %08X", e.offset, e.returns_to);
 }
 }  // namespace kernel
 
@@ -358,10 +373,8 @@ uint64_t x86_rdtsc() {
     // 19.2 MHz ARM counter -> 733.333333 MHz Xbox TSC: floor(733333333 * 2^32 / 19200000) = 164043866468
     return uint64_t((__uint128_t(armGetSystemTick() - start) * 164043866468ull) >> 32);
 #else
-    using namespace std::chrono;
-    static const auto start = steady_clock::now();
-    auto ns = duration_cast<nanoseconds>(steady_clock::now() - start).count();
-    uint64_t sec = uint64_t(ns) / 1000000000ull, rem = uint64_t(ns) % 1000000000ull;
+    uint64_t ns = uint64_t(kernel::GuestNs());
+    uint64_t sec = ns / 1000000000ull, rem = ns % 1000000000ull;
     return sec * 733333333ull + rem * 733333333ull / 1000000000ull;
 #endif
 }

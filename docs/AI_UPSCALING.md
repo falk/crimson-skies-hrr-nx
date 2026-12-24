@@ -61,7 +61,7 @@ of the 866 textures dumped in a full playthrough; the rest are P8, six DXT3 terr
 elsewhere.
 
 ### Making them (`--ai-textures`, `src/common/ai_movies.cpp` `MakeTextures`)
-Reads every bundle off the disc image or folder, keys and dedupes the entries, leaves out by name `ui_*`, `hud_*`,
+Reads every bundle off the disc image or folder, keys and dedupes the entries, leaves out by name `ui_*`, most `hud_*` (see below),
 `esrb*`, `water!*` (normal maps), `*mask*` and `*_lm` (light maps), by size 32 px and below and 1024x1024 and up,
 and by look flat colour and normal maps (bluish mean). The rest is decoded by the SDK (`texturedumper::DecodeBgra`),
 upscaled 64 at a time by `realesrgan-x4plus -s 4` (on an opaque copy), halved to 2x with WIC's high-quality cubic,
@@ -69,6 +69,12 @@ given the original's alpha resized (0/255 alpha stays 0/255) and written to `tex
 `done.txt` holds the recipe. 650 textures, 152 MB, 2 min 19 s on an RTX 4070 SUPER; 393 left as they are.
 Model choice: on samples `realesrgan-x4plus` kept sign lettering and brick, foliage and plane detail;
 `realesr-animevideov3` smeared them into a painted look.
+
+HUD (recipe 2, `src/common/hud_art.cpp`): flat icons (ammo, map and radar marks, pointers, target brackets) are
+enlarged 4x on the CPU by snapping a smooth enlargement to the icon's few main colours (the AI model speckled them);
+the dial pictures, radar frame and crosshair go through Real-ESRGAN at 4x; the counter digits are redrawn (their ink coverage
+enlarged smoothly over the drum's column shading), because the model bent the 9. Masks, bars and radar backgrounds
+stay the game's.
 
 ### Drawing them (SDK `gpu/texturedumper.cpp`)
 Setting `ai_textures` (off by default; the launcher's Make turns it on) lists `textures\ai\` after the player's

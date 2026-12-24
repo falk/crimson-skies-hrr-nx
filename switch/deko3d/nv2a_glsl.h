@@ -29,6 +29,9 @@ constexpr uint8_t kTexPart = 1;
 // TexInfo flag (bit 1, a backend's own): a plain texture a 2D draw (HUD, text, menus) magnifies, read sharp bilinear
 // (hudsharp: texel centres kept, the step between texels one screen pixel wide) instead of bilinear
 constexpr uint8_t kTexHud = 2;
+// blue and green, a bump map's du and dv, are signed (D3DTSS_COLORSIGN). Texels stay as the title stored them: this
+// renderer describes textures without a sign, so DecodeLevel flips nothing
+constexpr uint8_t kTexSignedBump = 0xC * kTexSign;
 
 // a vertex program, regs the v registers the draw supplies, decode per register as gpu::Assembled::decode
 std::string VertexProgramGlsl(const std::vector<uint32_t>& program, uint16_t regs, uint64_t decode, bool quad);

@@ -289,6 +289,19 @@ XPP_MemoryUnitType          = 0x285820
 # convention: a register (eax ebx ecx edx esi edi ebp) or "stack" for the next stack slot, which the callee pops
 [abi]
 
+# sharp text (src/common/text_art.cpp): the Xbox font library's font open and its 16 bit glyph writers
+[[hook]]
+at = 0x1CC503
+call = "TextArt_Font"
+
+[[hook]]
+at = 0x1CCF75
+call = "TextArt_Glyph"
+
+[[hook]]
+at = 0x1CD224
+call = "TextArt_SmoothGlyph"
+
 # frame rate unlock (src/common/frame_rate.cpp): the gate's period, and the dropped ms carried into the next frame
 [[hook]]
 at = 0x1308D9

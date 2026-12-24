@@ -2293,7 +2293,7 @@ void DekoBackend::BindTexture(const State& s, int i, Stage& st) {
                             d.format == 0x3C || d.format == 0x3F || d.format == 0x40 || d.format == 0x41;
         if (bytes8 && t[kTssMinFilter] == 2 && t[kTssMagFilter] == 2 && (t[kTssMipFilter] == 0 || t[kTssMipFilter] == 2) &&
             t[kTssMaxMipLevel] == 0 && Bits(t[kTssMipLodBias]) == 0.0f)
-            info.flags |= kTexBumpBase;
+            info.flags2 |= kTexBumpBase;
     }
 }
 
@@ -2334,7 +2334,7 @@ void DekoBackend::SetSamplersAndTextures(const State& s, const Assembled& a, con
         // full aniso_ (8x) on opaque tiled terrain/buildings, 4x on opaque props and blended tiled water (4-stage ocean),
         // none on non-tiled blended particles (water splashes, spray, wakes, smoke billboards have no slant and heavy overdraw)
         // Manual trilinear filtering needs individual texels and the unsnapped mip fraction.
-        const bool bump = pk.tex[i].flags & kTexBumpBase;
+        const bool bump = pk.tex[i].flags2 & kTexBumpBase;
         if (!bump && aniso_ > 1 && mip && min >= 2 && !st.rt[i] && !a.pretransformed && st.info[i].kind == kTex2D) {
             const bool blend = Simple(s, kMBlendEnable) != 0;
             const bool tiled = st.desc[i].width >= 128 && st.desc[i].height >= 128 && t[kTssAddressU] == 1 && t[kTssAddressV] == 1;
@@ -2533,10 +2533,13 @@ void DekoBackend::SetConstants(const State& s, const DrawShaders& sh, const Stag
         PushChanged(vc_ubo_, last_vc_.data(), s.vsc.data(), sizeof(s.vsc));
     }
     g_vsc_applied = 0;
-    DrawConstants c;
+    // not constructed: every value the shaders read is set below
+    alignas(DrawConstants) uint8_t block[sizeof(DrawConstants)];
+    auto& c = *reinterpret_cast<DrawConstants*>(block);
     const bool full_dc = sh.fixed_transform || !consts_valid_;
     constexpr uint32_t pc_at = offsetof(DrawConstants, pc), after_pc = offsetof(DrawConstants, tfactor);
-    const uint32_t end = full_dc ? sizeof(c) : offsetof(DrawConstants, wvp);
+    // up to the last value the GLSL reads, hud apart
+    const uint32_t end = full_dc ? offsetof(DrawConstants, rtshift) : offsetof(DrawConstants, wvp);
     std::memset(&c, 0, pc_at);
     std::memset(reinterpret_cast<uint8_t*>(&c) + after_pc, 0, end - after_pc);
     if (!full_dc) std::memset(&c.spread, 0, sizeof(c.spread));
@@ -2569,7 +2572,8 @@ void DekoBackend::SetConstants(const State& s, const DrawShaders& sh, const Stag
     static_assert(kMPsConstant1 == kMPsConstant0 + 32 && kMPsFinalConstant1 == kMPsFinalConstant0 + 4);
     const auto* colors = &s.simple[kMPsConstant0 / 4];
     const auto* final_colors = &s.simple[kMPsFinalConstant0 / 4];
-    const bool update_pc = !consts_valid_ || (s.ps && (std::memcmp(last_pc_.data(), colors, 64) ||
+    const bool combiners = s.ps || s.simple[kMPsCombinerCount / 4];
+    const bool update_pc = !consts_valid_ || (combiners && (std::memcmp(last_pc_.data(), colors, 64) ||
                                                       std::memcmp(last_pc_.data() + 16, final_colors, 8)));
     if (update_pc) {
         std::memcpy(last_pc_.data(), colors, 64);
@@ -2646,8 +2650,8 @@ void DekoBackend::SetConstants(const State& s, const DrawShaders& sh, const Stag
     if (!full_dc) {
         // skip the 1.5 KiB fixed-function block (wvp, wv, wvn, tm, mat, amb, lt) on programmable/2D draws
         PushRange(dc_ubo_, &last_dc_, &c, uint32_t(offsetof(DrawConstants, spread)), sizeof(c.spread));
-        PushRange(dc_ubo_, &last_dc_, &c, uint32_t(offsetof(DrawConstants, hud)), sizeof(c.hud));
     }
+    PushRange(dc_ubo_, &last_dc_, &c, uint32_t(offsetof(DrawConstants, hud)), sizeof(c.hud));
     consts_valid_ = true;
 }
 
@@ -2947,6 +2951,10 @@ void DekoBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t c
             if (st.info[i].kind == kTex2D && !st.rt[i] && !st.info[i].shadow && !(st.info[i].flags & kTexWide) &&
                 s.tss[i][kTssMagFilter] >= 2 && st.desc[i].width > 4 && st.desc[i].height > 4)
                 st.info[i].flags |= dk::kTexHud;
+    for (size_t i = 0; i < 4; i++) {
+        const uint8_t sign = uint8_t(s.tss[i][kTssColorSign] >> 28) * kTexSign;
+        if (st.has[i] && (sign & dk::kTexSignedBump) == dk::kTexSignedBump) st.info[i].flags |= dk::kTexSignedBump;
+    }
     PixelKey pk = MakePixelKey(s, st.info);
     if (pk.alphatest) {
         uint32_t fn = Cmp(Simple(s, kMAlphaFunc)) - 1;  // 0=NEVER..6=GEQUAL, 7=ALWAYS
@@ -4098,6 +4106,9 @@ void DekoBackend::LogPerf() {
 }  // namespace
 
 std::unique_ptr<Backend> CreateBackend() { return std::make_unique<DekoBackend>(); }
+// the only renderer here, whatever the setting names
+app::Renderer Renderer(app::Renderer setting) { return setting; }
+std::unique_ptr<Backend> CreateRenderer(app::Renderer) { return CreateBackend(); }
 
 // the process is leaving: the GPU idle and its objects gone before the applet tears the display down
 void StopWorkers() {

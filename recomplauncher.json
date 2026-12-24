@@ -30,8 +30,15 @@
       {
         "id": "ai_textures",
         "label": "AI-upscaled textures",
-        "note": "Downloads Real-ESRGAN (45 MB) and upscales the game's textures on your graphics card: a few minutes. Menus and the HUD stay as they are.",
+        "note": "Downloads Real-ESRGAN (45 MB) and upscales the game's textures on your graphics card: a few minutes. Also sharpens the flight HUD and menu icons.",
         "args": ["--ai-textures"],
+        "default": false
+      },
+      {
+        "id": "import_store",
+        "label": "Import the Xbox Store version",
+        "note": "If you own the game in the Xbox app on this PC: converts its install into the assets folder as CrimsonSkies.iso (4.4 GB, a few minutes), then pick that file as your disc. Windows only.",
+        "args": ["--import-store"],
         "default": false
       }
     ]
@@ -90,6 +97,133 @@
         { "label": "Original 4:3", "set": { "original_aspect": "true" } }
       ],
       "defaults": { "original_aspect": "false" }
+    },
+    {
+      "id": "stereo_mode", "label": "3D display", "group": "Display",
+      "help": "Stereoscopic 3D, each eye drawn from its own camera. Half side by side or over under for 3D TVs and AR glasses, full for a 32:9 output, LeiaSR for glasses-free displays (Acer SpatialLabs, Samsung Odyssey 3D). F11 turns it on and off in game.",
+      "choices": [
+        { "label": "Off", "set": { "stereo_mode": "\"off\"" } },
+        { "label": "Side by side (half)", "set": { "stereo_mode": "\"sbs\"" } },
+        { "label": "Side by side (full)", "set": { "stereo_mode": "\"sbs_full\"" } },
+        { "label": "Over under (half)", "set": { "stereo_mode": "\"ou\"" } },
+        { "label": "Over under (full)", "set": { "stereo_mode": "\"ou_full\"" } },
+        { "label": "LeiaSR (glasses-free, experimental)", "set": { "stereo_mode": "\"leiasr\"" } },
+        { "label": "VR headset (OpenXR, experimental)", "set": { "stereo_mode": "\"openxr\"" } }
+      ],
+      "defaults": { "stereo_mode": "\"off\"" }
+    },
+    {
+      "id": "stereo_separation", "label": "3D depth", "group": "Display",
+      "help": "How far apart the two eyes are. In game: Ctrl+F1 and Ctrl+F2 change it, Ctrl+F8 resets the 3D depth settings.",
+      "choices": [
+        { "label": "Low", "set": { "stereo_separation": "10" } },
+        { "label": "Normal", "set": { "stereo_separation": "25" } },
+        { "label": "High", "set": { "stereo_separation": "40" } },
+        { "label": "Very high", "set": { "stereo_separation": "60" } }
+      ],
+      "defaults": { "stereo_separation": "25" }
+    },
+    {
+      "id": "stereo_crosshair_depth", "label": "Crosshair depth", "group": "Display",
+      "help": "How deep the crosshair sits in 3D. Automatic is the horizon, and the screen on a LeiaSR display; a VR headset always uses the horizon. Over a marked target it follows the target.",
+      "choices": [
+        { "label": "Automatic", "set": { "stereo_crosshair_depth": "-1" } },
+        { "label": "Screen", "set": { "stereo_crosshair_depth": "0" } },
+        { "label": "Horizon", "set": { "stereo_crosshair_depth": "100" } }
+      ],
+      "defaults": { "stereo_crosshair_depth": "-1" }
+    },
+    {
+      "id": "leiasr_linear_weave", "label": "LeiaSR light", "group": "Display",
+      "help": "LeiaSR (experimental): weave the two views in linear light, which ghosts less. Off is the look of version 1.23.",
+      "choices": [
+        { "label": "Linear light", "set": { "leiasr_linear_weave": "true" } },
+        { "label": "Gamma (as 1.23)", "set": { "leiasr_linear_weave": "false" } }
+      ],
+      "defaults": { "leiasr_linear_weave": "true" }
+    },
+    {
+      "id": "xr_separation", "label": "VR depth", "group": "Display",
+      "help": "How far apart the two eyes are in the VR headset (3D display set to VR headset). It needs far less than a monitor. In game: Ctrl+F1 and Ctrl+F2 change it, Ctrl+F8 resets it.",
+      "choices": [
+        { "label": "Low", "set": { "xr_separation": "1" } },
+        { "label": "Normal", "set": { "xr_separation": "3" } },
+        { "label": "High", "set": { "xr_separation": "6" } },
+        { "label": "Very high", "set": { "xr_separation": "10" } }
+      ],
+      "defaults": { "xr_separation": "3" }
+    },
+    {
+      "id": "xr_head_look", "label": "VR head look", "group": "Display",
+      "help": "VR headset only (experimental): turning your head turns the view of the world, the way you look around a cockpit. Off keeps the floating screen. Ctrl+F9 recentres.",
+      "choices": [
+        { "label": "On", "set": { "xr_head_look": "true" } },
+        { "label": "Off", "set": { "xr_head_look": "false" } }
+      ],
+      "defaults": { "xr_head_look": "false" }
+    },
+    {
+      "id": "xr_level_horizon", "label": "VR level horizon", "group": "Display",
+      "help": "With head look: the horizon stays level whatever the plane does, and only your head tilts it. Easier on the stomach.",
+      "choices": [
+        { "label": "On", "set": { "xr_level_horizon": "true" } },
+        { "label": "Off", "set": { "xr_level_horizon": "false" } }
+      ],
+      "defaults": { "xr_level_horizon": "true" }
+    },
+    {
+      "id": "xr_hud_scale", "label": "VR HUD size", "group": "Display",
+      "help": "With head look: how large the HUD (health, money, radar) is drawn, in percent of the picture. Smaller keeps it inside your view. In game: Ctrl+Page Up / Ctrl+Page Down.",
+      "choices": [
+        { "label": "40%", "set": { "xr_hud_scale": "40" } },
+        { "label": "50%", "set": { "xr_hud_scale": "50" } },
+        { "label": "60%", "set": { "xr_hud_scale": "60" } },
+        { "label": "70%", "set": { "xr_hud_scale": "70" } },
+        { "label": "80%", "set": { "xr_hud_scale": "80" } },
+        { "label": "Game size", "set": { "xr_hud_scale": "100" } }
+      ],
+      "defaults": { "xr_hud_scale": "60" }
+    },
+    {
+      "id": "xr_camera_back", "label": "VR camera distance", "group": "Display",
+      "help": "With head look: how far the chase camera is pulled back from the plane, in game units. Further away makes the plane look smaller. In game: Ctrl+Home / Ctrl+End.",
+      "choices": [
+        { "label": "Game default", "set": { "xr_camera_back": "0" } },
+        { "label": "Close", "set": { "xr_camera_back": "6" } },
+        { "label": "Medium", "set": { "xr_camera_back": "12" } },
+        { "label": "Far", "set": { "xr_camera_back": "20" } },
+        { "label": "Very far", "set": { "xr_camera_back": "30" } }
+      ],
+      "defaults": { "xr_camera_back": "12" }
+    },
+    {
+      "id": "xr_eye_height", "label": "VR picture sharpness", "group": "Display",
+      "help": "With head look: the size of the picture drawn for each eye. Higher is sharper and harder on the graphics card. Changes after a restart.",
+      "choices": [
+        { "label": "1080p", "set": { "xr_eye_height": "1080" } },
+        { "label": "1440p", "set": { "xr_eye_height": "1440" } },
+        { "label": "1800p", "set": { "xr_eye_height": "1800" } },
+        { "label": "2160p", "set": { "xr_eye_height": "2160" } }
+      ],
+      "defaults": { "xr_eye_height": "1800" }
+    },
+    {
+      "id": "xr_hud_lock", "label": "VR HUD stays with the plane", "group": "Display",
+      "help": "With head look: the HUD and radar stay with the plane, so you can turn your head and look up at them. Off: they follow your head.",
+      "choices": [
+        { "label": "Off", "set": { "xr_hud_lock": "false" } },
+        { "label": "On", "set": { "xr_hud_lock": "true" } }
+      ],
+      "defaults": { "xr_hud_lock": "false" }
+    },
+    {
+      "id": "xr_boost_effect", "label": "VR afterburner effect", "group": "Display",
+      "help": "With head look: the afterburner lens effect, hidden by default because it is distracting in a headset.",
+      "choices": [
+        { "label": "Hidden", "set": { "xr_boost_effect": "false" } },
+        { "label": "Shown", "set": { "xr_boost_effect": "true" } }
+      ],
+      "defaults": { "xr_boost_effect": "false" }
     },
     {
       "id": "render_percent", "label": "Render resolution", "group": "Display",
@@ -188,12 +322,21 @@
     },
     {
       "id": "ai_textures", "label": "AI textures", "group": "Graphics",
-      "help": "The game's textures upscaled by AI on your PC (tick AI-upscaled textures under Set Up Again to make them). Menus and the HUD stay as they are; your own texture pack wins.",
+      "help": "The game's textures upscaled by AI on your PC (tick AI-upscaled textures under Set Up Again to make them). Also sharpens the flight HUD and menu icons; your own texture pack wins.",
       "choices": [
         { "label": "Off", "set": { "ai_textures": "false" } },
         { "label": "On", "set": { "ai_textures": "true" } }
       ],
       "defaults": { "ai_textures": "false" }
+    },
+    {
+      "id": "sharp_text", "label": "Sharp text", "group": "Graphics",
+      "help": "Experimental: the game's messages and counters redrawn sharp with matching Windows fonts.",
+      "choices": [
+        { "label": "Off", "set": { "sharp_text": "false" } },
+        { "label": "On", "set": { "sharp_text": "true" } }
+      ],
+      "defaults": { "sharp_text": "false" }
     },
     {
       "id": "fov", "label": "Field of view", "group": "Graphics",

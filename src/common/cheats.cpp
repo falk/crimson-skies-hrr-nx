@@ -62,6 +62,7 @@
 #include "app/app.h"
 #include "core/log.h"
 #include "cpu/x86_context.h"
+#include "head_look.h"
 #include "kbm.h"
 
 namespace cheats {
@@ -138,6 +139,7 @@ void Cheats_Plane(X86Context& ctx, uint8_t* base) {
     uint32_t plane = ctx.esi;
     uint32_t unit = plane ? Read32(base, plane + 0xB20) : 0;
     if (!unit || !Read32(base, unit + 0x7FC)) return;  // the AI's planes have no player controller
+    head_look::NoteFlight();  // the player's plane updates through every move: head look stays on in a special move
     // the maneuver playing (+0xD68, index into the entries at +0xCE0, -1 none): in the first move's last
     // ManeuverComboTime (0.5 s) the game re-checks the sticks every frame until the move ends (0xD501F), and a
     // released stick swaps the queued follow-up ("RollRight_Right") for the plain finish ("RollRight_Default"). So the

@@ -10,7 +10,7 @@ What you need
     disc image (.iso, a whole dump or an xiso) or extracted to its files. Other releases and betas won't work: the
     program matches that exact game executable.
   - Windows 10 or 11, 64-bit, and a GPU with Direct3D 12. Or a Steam Deck or Linux PC through Proton: see
-    "Steam Deck and Linux" below. There is no native Linux build.
+    "Steam Deck and Linux" below. A native Linux build is in testing (see the project's releases).
   - About 200 MB of free space next to the program for the game's translated code (plus about 4.5 GB if you
     extract the game files instead of using the .iso).
 
@@ -19,6 +19,9 @@ First run
   2. Run CrimsonSkies.exe. The launcher opens. On its "Game" row, pick your disc image (.iso) or the extracted
      game's default.xbe, wherever it is. (Or put the .iso or the extracted files in the "assets" folder: the
      launcher finds them there by itself.)
+     Own the game in the Xbox app on Windows (Xbox Backward Compatibility)? Use the launcher's "Xbox Store version"
+     row instead: it finds the install and converts it once into assets\CrimsonSkies.iso (4.4 GB, a few minutes). It
+     reads the install only; nothing is changed there. Command line: CrimsonSkies.exe --import-store
   3. Pick your settings, then START GAME.
   4. The very first start translates the game's code for your PC, behind a progress window. It takes a few
      minutes (about 1 on an 8-core CPU), and only happens once (if you close it, the next start carries on).
@@ -58,11 +61,17 @@ Controls
                     PlayStation and Switch controllers work through SDL, with the game's rumble.
                     F2 shows or hides the FPS counter.
                     F12 saves a screenshot (PNG) in the screenshots folder next to the program.
+                    F11 turns stereoscopic 3D on and off; Ctrl+F11 changes its output. While it is on:
+                    Ctrl+F1/F2 less / more depth, Ctrl+F3/F4 closer / farther convergence,
+                    Ctrl+F5/F6 HUD nearer / deeper, Ctrl+F7 swaps the eyes,
+                    Ctrl+F8 resets depth, convergence and HUD to their defaults.
                     F5-F10 turn the cheats on and off while you play (see the cheat rows below).
-                    Alt+F4 quits the game (in a window, the close button works too). The game's menus have
-                    no quit option. On a Steam Deck, use the Steam button, then Exit game.
+                    To quit, hold Ctrl + Alt for 3 seconds, or Back + Start on a controller for 2 seconds,
+                    and answer Yes. Alt+F4 quits without asking (in a window, the close button works too).
 
 Settings (saved to settings.toml next to the program; the launcher writes it)
+  The launcher keeps related settings together: Display, Graphics, Sharper pictures and text, 3D and VR,
+  Controls, Sound and language and Cheats each open their own page (Esc or B goes back).
   Game                        your disc image or game folder (game_path in settings.toml)
   Updates                     the launcher asks GitHub for a newer release when it opens and offers it in a
                               popup: Update now downloads it, checks it and restarts the launcher (settings,
@@ -70,6 +79,18 @@ Settings (saved to settings.toml next to the program; the launcher writes it)
   Display mode, resolution    borderless, fullscreen or a window
   Aspect ratio                Fill the screen (default) uses your screen's shape; Original 4:3 shows the
                               game as on a 4:3 TV, with black bars at the sides
+  3D display                  Off (default), or stereoscopic 3D: side by side and over under, half (both eyes
+                              squeezed into the picture: 3D TVs, AR glasses) or full (each eye a whole
+                              picture), and LeiaSR for glasses-free displays (Acer SpatialLabs, Samsung
+                              Odyssey 3D; needs the maker's software with the LeiaSR runtime installed),
+                              or VR headset (OpenXR, experimental, see "VR headset" below)
+                              3D is experimental. The author tested it on mission 1 and the menus; the
+                              LeiaSR output only on a Samsung Odyssey 3D, and we have not tested it. We tested
+                              side by side on an RTX-class PC. 3D draws the game twice, so it needs about twice
+                              the graphics power.
+  3D depth                    how far apart the two eyes are
+  Reset 3D depth              Enter: 3D depth, convergence and HUD depth back to their defaults
+  VR settings                 Enter opens the VR page (see "VR headset" below)
   Render resolution           of your screen's height; above 100% renders bigger and averages down (supersampling)
   Anti-aliasing               FXAA on the final image
   Upscaling                   FSR 1 (default): AMD's upscaler for a picture stretched to your screen
@@ -85,6 +106,9 @@ Settings (saved to settings.toml next to the program; the launcher writes it)
                               below). When they are made, On (default) or Off.
   AI textures                 optional: upscales the game's textures with AI on your PC, once (see "AI textures"
                               below). Off until you make them; then On or Off.
+  Sharp text                  experimental, off by default: the game's messages, counters and menu text redrawn
+                              sharp with matching Windows fonts (without Microsoft Office, Windows substitutes
+                              another font for Gill Sans)
   Frame rate                 30 (the original) to 240. Set it to your monitor's refresh rate. The game's speed
                               stays right at any of them.
   Camera sway                 the camera's turbulence sway: lower it, or turn it off, if the motion makes you
@@ -106,7 +130,7 @@ Settings (saved to settings.toml next to the program; the launcher writes it)
                               the left with the secondary weapon (LT), both lightly with the afterburner (Y) and
                               with crashes
   Crash rumble                Stronger makes crashes a real jolt (the game's own is very short)
-  Cheat rows (all Off by default):
+  Cheats page (all Off by default):
     unlimited health          the game's own god cheat, on from your next spawn
     unlimited ammo            your secondary weapon never runs out
     unlimited boost           your afterburner never runs out
@@ -124,6 +148,15 @@ Settings (saved to settings.toml next to the program; the launcher writes it)
   Reset settings              Enter twice: every setting back to its default; your game, key bindings and saves stay
   Recommended: frame rate = your monitor's refresh, FXAA on, 16x filtering, video upscaling on; 150% or 200%
   render resolution if your GPU has room. On a slow GPU: 75% with sharpening at 50%.
+
+VR headset (experimental)
+  Set 3D display to VR headset. Head look (on the VR page) turns your view of the world as you turn your head;
+  without it, and in the menus, the game shows as a screen floating in front of you. In VR the game keeps to the
+  headset's refresh rate and renders at no more than 100%, whatever the other settings say.
+  Meta headsets over Link or Air Link: if heavy scenery still looks jerky, Meta's "spacewarp" may have dropped
+  the game to half rate. Run OculusDebugTool.exe (in the Meta Horizon Link folder, under
+  Support\oculus-diagnostics), set Asynchronous Spacewarp to Disabled and leave it open while you play.
+  If you get motion sick in VR, keep sessions short.
 
 Texture packs (HD textures, a sharper HUD and menus)
   1. Set Texture pack to "On, save the game's textures" and play the parts you want to change. Each
@@ -154,10 +187,11 @@ AI textures (sharper planes, buildings and signs)
   On the AI textures row, Enter makes a 2x copy of the game's textures with Real-ESRGAN on your own graphics card,
   read straight from your game (no playing needed first):
   1. It downloads Real-ESRGAN (45 MB) into the tools folder once, checked against its known SHA-256.
-  2. It upscales about 650 textures into textures\ai\ (about 150 MB): a few minutes on a recent graphics card;
+  2. It upscales about 850 textures into textures\ai\: a few minutes on a recent graphics card;
      it needs about 2 GB of free disk space while it runs, and a graphics driver with Vulkan.
-  Menus, the HUD and their lettering stay the game's own (AI upscaling bends letters), and so do textures that
-  hold data rather than pictures. When it is done the row says On; set it to Off to see the originals. Your own
+  The flight HUD, menu icons, menu buttons and the plane name tags are sharpened too; other menu pictures and
+  textures that hold data rather than pictures stay the game's own. If you made AI textures with an earlier
+  version, make them again to get the new ones. When it is done the row says On; set it to Off to see the originals. Your own
   texture pack in textures\replacement\ wins over the AI one where both have a texture. Delete textures\ai\ to
   remove them. In RecompLauncher, tick "AI-upscaled textures" when you set the game up (or under Set Up Again).
   Command line: CrimsonSkies.exe --ai-textures [--game <your game>].
@@ -215,6 +249,25 @@ Reporting a problem
   Open an issue on the project's GitHub page and attach the newest file from logs\ (and from CrashDumps\ if it
   crashed). Never upload game files.
 
+VR headset (experimental, off by default)
+  Set "3D display" to "VR headset (OpenXR, experimental)", turn on the headset's program (Meta Quest Link or Air
+  Link, Virtual Desktop, SteamVR) and make it the active OpenXR runtime, then start the game. openxr_loader.dll
+  (the Khronos OpenXR loader) is in the folder with the exe. Menus and loading show on a floating screen; in
+  flight, with "VR head look" on, your head turns the view of the world and the HUD is pulled into view. Ctrl+F9
+  puts the floating screen back in front of you.
+  TESTED ONLY on a Meta Quest 2 over Air Link with the Meta runtime, on one PC (NVIDIA). Virtual Desktop,
+  SteamVR, a Link cable and other headsets are untested and may not work. VR draws the game twice at a high
+  resolution and needs a strong graphics card. If you get motion sick in VR, try short sessions.
+  The VR settings page (launcher: "VR settings"):
+    VR head look              On: the head turns the view in flight. Off: the floating screen only
+    VR level horizon          the horizon stays level; only your head tilts it
+    VR HUD stays with plane   the HUD and radar stay with the plane, so you can look at them
+    VR HUD size               how large the HUD is drawn (Ctrl+Page Up / Page Down in game)
+    VR camera distance        how far the chase camera sits behind the plane (Ctrl+Home / End in game)
+    VR picture sharpness      the height of each eye's picture, 1080p to 2160p; higher is sharper and heavier
+                              (needs a restart)
+    VR afterburner effect     the afterburner's lens effect, hidden by default (it is distracting in a headset)
+
 Credits and licenses
   AI-assisted: the code, build scripts, debugging and documentation were written by Claude (Anthropic's AI, via
   Claude Code), directed and play-tested by nacholuver1.
@@ -226,4 +279,5 @@ Credits and licenses
   AI cutscenes and textures are made with Real-ESRGAN by Xintao Wang et al. (https://github.com/xinntao/Real-ESRGAN, BSD-3-Clause
   models; its ncnn Vulkan program is MIT, built on Tencent's ncnn, BSD-3-Clause) and FFmpeg (https://ffmpeg.org,
   Gyan Doshi's Windows build), downloaded on your request and not part of this release.
+  The stereoscopic 3D mode was written by victoria4dx (pull requests on this project and on the SDK fork).
   Crimson Skies is a trademark of Microsoft; this project is not affiliated with or endorsed by Microsoft.

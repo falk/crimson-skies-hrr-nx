@@ -17,7 +17,12 @@
 #elif defined(__SWITCH__)
 #include <switch.h>
 #else
+// Linux: the guest space is one PROT_NONE reservation, pages are committed with mprotect and the two physical windows
+// map one memfd (ideas from falk/crimson-skies-hrr-nx, MIT)
 #include <sys/mman.h>
+#include <unistd.h>
+
+#include <cerrno>
 #endif
 
 namespace mem {
@@ -178,6 +183,39 @@ static bool InPhysical(uint32_t va) {
            (va >= kWriteCombineBase && va < kWriteCombineBase + kPhysicalSize);
 }
 
+#if !defined(_WIN32) && !defined(__SWITCH__)
+bool Init() {
+    const uint64_t size = 1ull << 32;
+    int fd = memfd_create("xbe-guest-ram", 0);
+    if (fd < 0 || ftruncate(fd, kPhysicalSize) != 0) {
+        LOGE("memory: could not create the %u MB physical memory file", kPhysicalSize >> 20);
+        if (fd >= 0) close(fd);
+        return false;
+    }
+    // a fixed base keeps crash dumps comparable between runs
+    for (uint64_t hint : {0x100000000ull, 0x200000000ull, 0x300000000ull, 0ull}) {
+        void* r = mmap(reinterpret_cast<void*>(hint), size, PROT_NONE,
+                       MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | (hint ? MAP_FIXED_NOREPLACE : 0), -1, 0);
+        if (r == MAP_FAILED) continue;
+        uint8_t* b = static_cast<uint8_t*>(r);
+        bool ok = true;
+        for (uint32_t at : {kContiguousBase, kWriteCombineBase})
+            ok = ok && mmap(b + at, kPhysicalSize, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, fd, 0) == b + at;
+        if (ok) {
+            g_base = b;
+            break;
+        }
+        munmap(b, size);
+    }
+    close(fd);  // the mappings keep it
+    if (!g_base) {
+        LOGE("memory: could not reserve the 4 GB guest space");
+        return false;
+    }
+    LOGI("memory: guest space at %p", static_cast<void*>(g_base));
+    return true;
+}
+#else
 bool Init() {
     const uint64_t size = 1ull << 32;
 #ifdef _WIN32
@@ -246,14 +284,6 @@ bool Init() {
         g_wc_mirror = R_SUCCEEDED(rc);
         LOGI("memory: write combined view %s", R_SUCCEEDED(rc) ? "aliased" : "separate");
     }
-#else
-    void* p = mmap(reinterpret_cast<void*>(0x100000000ull), size, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
-    g_base = p == MAP_FAILED ? nullptr : static_cast<uint8_t*>(p);
-    int fd = g_base ? memfd_create("ram", 0) : -1;
-    if (fd < 0 || ftruncate(fd, kPhysicalSize) ||
-        mmap(g_base + kContiguousBase, kPhysicalSize, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, fd, 0) == MAP_FAILED ||
-        mmap(g_base + kWriteCombineBase, kPhysicalSize, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, fd, 0) == MAP_FAILED)
-        g_base = nullptr;
 #endif
     if (!g_base) {
         LOGE("memory: could not reserve the 4 GB guest space");
@@ -262,15 +292,42 @@ bool Init() {
     LOGI("memory: guest space at %p", static_cast<void*>(g_base));
     return true;
 }
+#endif
 
 // page commit map, one byte per 4 KB page
 static std::vector<uint8_t> g_committed(0x100000, 0);
 
+#ifndef _WIN32
+// Linux: check the whole page-rounded range [first, end) against the 4 GB reservation and the physical windows before it
+// touches host mappings (an oversized range would otherwise MAP_FIXED over the aliases or write past g_committed).
+// 0 = invalid, 1 = wholly inside one physical window (nothing to do), 2 = user range
+static int ClassifyRange(uint64_t first, uint64_t end) {
+    if (first >= end || end > (1ull << 32)) return 0;
+    uint64_t wins[2] = {kContiguousBase, kWriteCombineBase};
+    for (uint64_t w : wins) {
+        if (end <= w || first >= w + kPhysicalSize) continue;  // no overlap
+        return (first >= w && end <= w + kPhysicalSize) ? 1 : 0;
+    }
+    return 2;
+}
+#endif
+
 bool Commit(uint32_t va, uint32_t size) {
+#ifdef _WIN32
     if (!size || InPhysical(va)) return true;
+#else
+    if (!size) return true;
+#endif
     uint32_t first = va & ~(kPage - 1);
     uint64_t end = (uint64_t(va) + size + kPage - 1) & ~uint64_t(kPage - 1);
     std::lock_guard<std::recursive_mutex> lock(g_lock);
+#ifndef _WIN32
+    int cls = ClassifyRange(first, end);
+    if (cls != 2) {
+        if (cls == 0) LOGE("memory: commit %08X+%X is outside the guest space or crosses a physical window", first, size);
+        return cls == 1;
+    }
+#endif
 #ifdef _WIN32
     if (!VirtualAlloc(g_base + first, size_t(end - first), MEM_COMMIT, PAGE_READWRITE)) {
         LOGE("memory: commit %08X+%X failed", first, uint32_t(end - first));
@@ -299,16 +356,40 @@ void Decommit(uint32_t va, uint32_t size) {
 #ifdef _WIN32
     VirtualFree(g_base + first, size_t(end - first), MEM_DECOMMIT);
 #elif defined(__SWITCH__)
+    if (ClassifyRange(first, end) != 2) return;
     // the chunks stay mapped: the pages read as zero, as decommitted memory does once committed again
     std::memset(g_base + first, 0, size_t(end - first));
 #else
-    madvise(g_base + first, size_t(end - first), MADV_DONTNEED);
-    mprotect(g_base + first, size_t(end - first), PROT_NONE);
+    int cls = ClassifyRange(first, end);
+    if (cls != 2) {
+        if (cls == 0) LOGE("memory: decommit %08X+%X is outside the guest space or crosses a physical window", first, size);
+        return;
+    }
+    // decommitted pages read as zero when committed again, as on Windows; on failure the pages stay as they were and
+    // the commit map is left alone, so it still matches the host
+    if (mmap(g_base + first, size_t(end - first), PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0) ==
+        MAP_FAILED) {
+        LOGE("memory: decommit %08X+%X failed (errno %d)", first, uint32_t(end - first), errno);
+        return;
+    }
 #endif
     for (uint64_t p = first; p < end; p += kPage) g_committed[size_t(p >> 12)] = 0;
 }
 
+// NOTE (review): g_committed is read here without g_lock while Commit()/Decommit() write it. Pre-existing on
+// Windows (Codex r3 finding 3); left unchanged on purpose.
 bool IsCommitted(uint32_t va) { return InPhysical(va) || g_committed[va >> 12] != 0; }
+
+bool IsCommitted(uint32_t va, uint64_t size) {
+    if (!size) return true;
+    const uint64_t last = va + (size - 1);
+    if (last > 0xFFFFFFFFull) return false;
+    // inside one of the physical windows, which lie further apart than their size
+    if (size <= kPhysicalSize && InPhysical(va) && InPhysical(uint32_t(last))) return true;
+    for (uint64_t p = va & ~(kPage - 1); p <= last; p += kPage)
+        if (!IsCommitted(uint32_t(p))) return false;
+    return true;
+}
 
 #ifdef __SWITCH__
 alignas(0x1000) static uint8_t g_bounce[256 * 1024];
@@ -362,6 +443,19 @@ void UnlockBounce() {}
 size_t FileRead(void* dst, size_t size, std::FILE* f) { return std::fread(dst, 1, size, f); }
 size_t FileWrite(const void* src, size_t size, std::FILE* f) { return std::fwrite(src, 1, size, f); }
 #endif
+
+void EachCommitted(const std::function<void(uint32_t va, uint32_t size)>& run) {
+    std::lock_guard<std::recursive_mutex> lock(g_lock);
+    uint32_t first = 0;
+    // nothing lies past the write combined view, physical memory again
+    for (uint32_t va = kUserLow; va <= kWriteCombineBase; va += kPage) {
+        bool on = va < kWriteCombineBase && IsCommitted(va);
+        if (on && !first) first = va;
+        if (on || !first) continue;
+        run(first, va - first);
+        first = 0;
+    }
+}
 
 // first fit allocator over a guest range
 class Ranges {
@@ -676,6 +770,13 @@ uint32_t VirtualFromPhysical(uint32_t pa) {
     return pa;
 }
 
+static uint32_t g_left_out = 0;  // pages
+
+void LeaveOut(uint32_t size) {
+    std::lock_guard<std::recursive_mutex> lock(g_lock);
+    g_left_out += size / kPage;
+}
+
 Stats Query() {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     Stats s{};
@@ -686,7 +787,7 @@ Stats Query() {
     s.virtual_committed = uint32_t(vc);
     s.contiguous_used = uint32_t(g_contig.Used() / kPage);
     s.system_used = uint32_t(g_system.Used() / kPage);
-    uint64_t used = vc + s.contiguous_used + s.system_used;
+    uint64_t used = vc + s.contiguous_used + s.system_used - g_left_out;
     s.available_pages = used >= s.total_pages ? 0 : uint32_t(s.total_pages - used);
     return s;
 }

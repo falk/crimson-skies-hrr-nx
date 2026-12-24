@@ -989,6 +989,8 @@ KERNEL_EXPORT(226, NtSetInformationFile, 5) {
             break;
         case 19:  // allocation: only a size below the end of file cuts it
         case 20:  // end of file
+            // as on the console a read only handle is refused (SetEndOfFile after reading a save)
+            if (!f->writable) return kAccessDenied;
             if (f->fp) {
                 std::lock_guard<std::mutex> lock(f->Io());
                 const uint64_t end = R64(in);
@@ -1026,8 +1028,8 @@ KERNEL_EXPORT(226, NtSetInformationFile, 5) {
                 if (!f->FlushWrites()) return 0xC0000185;
                 std::fflush(f->fp);
             }
-#ifdef __SWITCH__
-            // Horizon renames neither an open file nor onto an existing one: the stream is closed around the rename
+#if defined(__SWITCH__) || defined(_WIN32)
+            // Windows renames no file we hold open, Horizon neither that nor onto an existing one: the stream is closed around the rename
             // and opened again at the name it then has, and a file in the way is moved aside first, as rename(2)
             // replaces it (not when the names differ only in case: FAT takes both for the same file). The file in the
             // way is removed once the rename is done and put back when it fails, so a failed rename loses nothing.
@@ -1057,7 +1059,10 @@ KERNEL_EXPORT(226, NtSetInformationFile, 5) {
             fs::rename(f->host, host, ec);
 #endif
             ForgetHostListings();
-            if (ec) return kAccessDenied;
+            if (ec) {
+                LOGW("NtSetInformationFile: cannot rename %s to %s", f->xbox.c_str(), target.c_str());
+                return kAccessDenied;
+            }
             f->host = host;
             break;
         }

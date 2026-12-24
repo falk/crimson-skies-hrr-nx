@@ -378,6 +378,9 @@ std::string DotInput(uint32_t map, uint32_t src) {
         case 1: return F("sbyte(t%u.rgb, 128.0, 128.0, 127.0)", src);   // offset by 128
         case 2: return F("sbyte(t%u.rgb, -0.5, 255.5, 127.5)", src);   // two's complement, (2b + 1) / 255
         case 3: return F("sbyte(t%u.rgb, 0.0, 256.0, 127.0)", src);     // two's complement
+        case 4:  // HILO_1: the texel's high word (alpha, red) and low word (green, blue) over 0..1, then 1
+            return F("(vec3(round(t%u.a * 255.0) * 256.0 + round(t%u.r * 255.0), round(t%u.g * 255.0) * 256.0 + round(t%u.b * 255.0), 65535.0) / 65535.0)",
+                     src, src, src, src);
         default: return F("t%u.rgb", src);
     }
 }
@@ -410,10 +413,9 @@ static const char* ShadowFn(const PixelKey& k) {
 // texture shader stage i, per its mode
 std::string BumpOffset(const PixelKey& k, int stage, int input, const std::string& uv) {
     const auto& t = k.tex[input];
-    bool signedBG = ((k.colorsign >> (input * 4)) & 0xC) == 0xC;
-    if (!uv.empty() && t.kind == kTex2D && !t.shadow && !(t.flags & (kTexWide | kTexUpscale))) {
-        if (signedBG) return F("vec2 duv%d = bumpLevel(tex%d, %s, 0);\n", stage, input, uv.c_str());
-        if (t.flags & kTexBumpBase) return F("vec2 duv%d = bumpFiltered(tex%d, %s);\n", stage, input, uv.c_str());
+    if (!uv.empty() && t.kind == kTex2D && !t.shadow && !(t.flags & kTexWide)) {
+        if (t.flags & kTexSignedBump) return F("vec2 duv%d = bumpLevel(tex%d, %s, 0);\n", stage, input, uv.c_str());
+        if (t.flags2 & kTexBumpBase) return F("vec2 duv%d = bumpFiltered(tex%d, %s);\n", stage, input, uv.c_str());
     }
     return F("vec2 duv%d = sbyte(t%d.bgr, 0.0, 256.0, 127.0).xy;\n", stage, input);
 }

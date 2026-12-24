@@ -38,7 +38,11 @@ float Widen() {
     if (off) return 1.0f;
     // PresentAspect is 4:3 when the output is not widescreen
     float s = app::PresentAspect() / (4.0f / 3.0f) * float(widescreen::Fov()) / 100.0f;
-    return s > 1.0f ? s : 1.0f;
+    if (s < 1.0f) s = 1.0f;
+    // in stereoscopic 3D each eye sees past the title's view on its own side
+    const app::Settings& set = app::Get();
+    if (set.stereo_mode) s *= 1.0f + 4.0f * float(set.Separation()) / 1000.0f;
+    return s;
 }
 }  // namespace
 

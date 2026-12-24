@@ -105,6 +105,11 @@ void Bind(ObjectRef obj, uint32_t guest) {
     Stamp(guest, AddSlot(std::move(obj)));
 }
 
+void Unbind(uint32_t guest) {
+    std::lock_guard<std::mutex> lock(g_ptr_lock);
+    g_by_ptr.erase(guest);
+}
+
 // the object for a header seen for the first time or reinitialised by the guest; caller holds g_ptr_lock
 static Object* Rebuild(uint32_t guest) {
     auto it = g_by_ptr.find(guest);
@@ -345,6 +350,13 @@ int64_t ToDeadline(int64_t due) {
 
 void WakeAlertable(Waiter& w) { w.cv.notify_one(); }
 
+void WaitsOn(const Thread& t, const std::function<void(const Object&)>& each) {
+    std::lock_guard<std::mutex> lock(g_dispatch);
+    if (!t.waiting) return;
+    for (size_t i = 0; i < t.waiting->count; i++)
+        if (t.waiting->objs[i]) each(*t.waiting->objs[i]);
+}
+
 static bool ApcPending(Thread& t) {
     std::lock_guard<std::mutex> al(t.apc_lock);
     return !t.apcs.empty();
@@ -380,6 +392,7 @@ uint32_t Wait(Object* const* objs, size_t n, bool wait_all, int64_t timeout, boo
                 objs[i]->wait_list.push_back(&w);
                 objs[i]->waiters.fetch_add(1, std::memory_order_seq_cst);
             }
+        if (self) self->waiting = &w;
         if (alertable && self) self->alertable_wait = &w;
         for (;;) {
             if (w.result >= 0) {
@@ -411,6 +424,7 @@ uint32_t Wait(Object* const* objs, size_t n, bool wait_all, int64_t timeout, boo
                 l.erase(std::find(l.begin(), l.end(), &w));
                 objs[i]->waiters.fetch_sub(1, std::memory_order_relaxed);
             }
+        if (self) self->waiting = nullptr;
         if (alertable && self) self->alertable_wait = nullptr;
         lock.unlock();
         if (r == kUserApc) RunApcs(*self);
