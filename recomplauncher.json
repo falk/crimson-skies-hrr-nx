@@ -9,6 +9,14 @@
       "label": "Your Crimson Skies: High Road to Revenge disc for the original Xbox, USA retail (MS-033): its disc image (.iso, a full dump or an xiso), or the folder with its extracted files and default.xbe.",
       "formats": [{ "type": "file", "extensions": ["iso"] }, { "type": "folder" }],
       "check": { "file": "AX_Boss.bin", "xdvdfs": "AX_Boss.bin" }
+    },
+    {
+      "id": "dlc",
+      "role": "other",
+      "optional": true,
+      "label": "Your copy of the downloadable content (.zip)",
+      "help": "Only for the downloadable content option: the Xbox Live packs and the USA title update, in one .zip.",
+      "formats": [{ "type": "file", "extensions": ["zip"] }]
     }
   ],
   "start": {
@@ -17,8 +25,8 @@
   },
   "prepare": {
     "program": ["CrimsonSkies.exe"],
-    "args": ["--prepare", "--no-launcher", "--no-update-check", "--game={input:game}"],
-    "label": "AI cutscenes",
+    "args": ["--prepare", "--no-launcher", "--no-update-check", "--game={input:game}", "--dlc-files={input:dlc}"],
+    "label": "AI cutscenes and downloadable content",
     "options": [
       {
         "id": "ai_cutscenes",
@@ -39,6 +47,27 @@
         "label": "Import the Xbox Store version",
         "note": "If you own the game in the Xbox app on this PC: converts its install into the assets folder as CrimsonSkies.iso (4.4 GB, a few minutes), then pick that file as your disc. Windows only.",
         "args": ["--import-store"],
+        "default": false
+      },
+      {
+        "id": "import_save",
+        "label": "Import saves from the Xbox Store version",
+        "note": "Experimental. At the next start, copies the Xbox app version's saves on this PC into this game (the originals are not changed). Windows only.",
+        "args": ["--import-save"],
+        "default": false
+      },
+      {
+        "id": "import_dlc",
+        "label": "Downloadable content",
+        "note": "Adds the maps (split-screen and System Link) and the planes and modes (System Link) once offered on Xbox Live, from your own copy of them: pick its .zip above. Windows only.",
+        "args": ["--import-dlc"],
+        "default": false
+      },
+      {
+        "id": "campaign_planes",
+        "label": "Mod: downloadable planes in the campaign",
+        "note": "A mod, not part of the original downloadable content: puts the Fury, Firebrand, Hellhound and Vampire in the campaign's hangar from the start. The base planes keep their official stats; the upgrades, their stats and prices, and the mission rules are the mod's own. Needs your own copy of the downloadable content: pick its .zip above. Windows only.",
+        "args": ["--campaign-planes"],
         "default": false
       }
     ]
@@ -511,6 +540,24 @@
         { "label": "Chinese, traditional (text)", "set": { "language": "8" } }
       ],
       "defaults": { "language": "1" }
+    },
+    {
+      "id": "dlc", "label": "Planes, maps and modes", "group": "Downloadable content",
+      "help": "Only after importing your own copy at setup or in the game's launcher. Maps: split-screen and System Link. Planes, Chicken Pox and Gun Heist: System Link. After a change the next start prepares the game's code again, about a minute.",
+      "choices": [
+        { "label": "Off", "set": { "dlc": "false" } },
+        { "label": "On", "set": { "dlc": "true" } }
+      ],
+      "defaults": { "dlc": "false" }
+    },
+    {
+      "id": "campaign_planes", "label": "Planes in the campaign (mod)", "group": "Downloadable content",
+      "help": "A mod, not part of the original downloadable content. Only after importing your own copy of the planes. They stand in the campaign's hangar from the start with their official stats; the upgrades, their stats and prices, and the mission rules are the mod's own. A change starts a mission saved in the middle again. While off, a save keeps them, and the Devastator is flown in place of one that was selected.",
+      "choices": [
+        { "label": "Off", "set": { "campaign_planes": "false" } },
+        { "label": "On", "set": { "campaign_planes": "true" } }
+      ],
+      "defaults": { "campaign_planes": "false" }
     },
     {
       "id": "cheat_health", "label": "Invincible", "group": "Cheats",

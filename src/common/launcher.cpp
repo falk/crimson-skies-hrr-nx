@@ -11,11 +11,13 @@
 
 #include "gpu/stereo.h"
 #include "ai_movies.h"
+#include "dlc.h"
 #include "hotas.h"
 #include "kbm.h"
 #include "stereo_keys.h"
 #include "store_job.h"
 #include "store_import.h"
+#include "save_job.h"
 #include "updater.h"
 #include "widescreen.h"
 
@@ -25,6 +27,7 @@
 #include <windows.h>
 
 #include <commdlg.h>
+#include <shobjidl.h>
 
 #include <algorithm>
 #include <cfloat>
@@ -42,6 +45,7 @@
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
 
 #include "app/app.h"
+#include "campaign_planes.h"
 #include "cheats.h"
 #include "feedback.h"
 #include "fps_overlay.h"
@@ -204,8 +208,9 @@ const Choice kLanguages[] = {{1, "English"}, {3, "German (text and voices)"}, {4
                              {7, "Korean (text)"}, {8, "Chinese, traditional (text)"}};
 const Choice kAudio[] = {{0, "Automatic"}, {1, "Stereo"}, {2, "5.1 surround"}, {3, "Mono"}};
 
-enum Row { kStart, kGame, kStore, kUpdate, kDisplayMode, kResolution, kAspect, kStereo, kStereoDepth, kStereoCrosshair, kLeiaLinear, kStereoReset, kVrMenu, kXrHeadLook, kXrLevel, kXrHudLock, kXrHudSize, kXrCamBack, kXrEyeHeight, kXrBoost, kRenderRes, kAntiAlias, kUpscaler, kSharpen, kFiltering, kTextures, kVideoUpscale, kAiMovies, kAiTextures, kSharpText, kVsync, kFrameRate, kFov, kDraw, kHud, kSway, kFpsCounter, kDevice, kKeyPlayer, kBindings, kMouseMode, kMouse, kMousePitch, kHotas, kHotasDead, kTriggers, kCrash,
+enum Row { kStart, kGame, kStore, kSave, kUpdate, kDisplayMode, kResolution, kAspect, kStereo, kStereoDepth, kStereoCrosshair, kLeiaLinear, kStereoReset, kVrMenu, kXrHeadLook, kXrLevel, kXrHudLock, kXrHudSize, kXrCamBack, kXrEyeHeight, kXrBoost, kRenderRes, kAntiAlias, kUpscaler, kSharpen, kFiltering, kTextures, kVideoUpscale, kAiMovies, kAiTextures, kSharpText, kVsync, kFrameRate, kFov, kDraw, kHud, kSway, kFpsCounter, kDevice, kKeyPlayer, kBindings, kMouseMode, kMouse, kMousePitch, kHotas, kHotasDead, kTriggers, kCrash,
            kCheatMenu, kCheatHealth, kCheatAmmo, kCheatBoost, kCheatPlanes, kCheatMoney, kCheatTokens, kCheatKeys, kAudioOut, kLanguage, kLauncherAtStart, kReset, kQuit, kVrBack,
+           kDlcImport, kDlcOn, kDlcCampaign, kDlcMenu,
            kDisplayMenu, kGraphicsMenu, kPicturesMenu, kStereoMenu, kControlsMenu, kSoundMenu, kRows };
 
 // the launcher's pages: the main list and one per group of related options, opened by its row
@@ -214,10 +219,10 @@ struct Page {
     const char* title;
     std::vector<int> rows;  // as shown; every page but the main one ends with Back
 };
-enum { kMainPage, kDisplayPage, kGraphicsPage, kPicturesPage, kStereoPage, kVrPage, kControlsPage, kSoundPage, kCheatPage };
+enum { kMainPage, kDisplayPage, kGraphicsPage, kPicturesPage, kStereoPage, kVrPage, kControlsPage, kSoundPage, kCheatPage, kDlcPage };
 const Page kPages[] = {
     {-1, -1, "HIGH ROAD TO REVENGE  -  PC RECOMPILATION",
-     {kStart, kGame, kStore, kUpdate, kDisplayMenu, kGraphicsMenu, kPicturesMenu, kStereoMenu, kControlsMenu, kSoundMenu,
+     {kStart, kGame, kStore, kSave, kDlcMenu, kUpdate, kDisplayMenu, kGraphicsMenu, kPicturesMenu, kStereoMenu, kControlsMenu, kSoundMenu,
       kCheatMenu, kLauncherAtStart, kReset, kQuit}},
     {kDisplayMenu, kMainPage, "DISPLAY",
      {kDisplayMode, kResolution, kAspect, kHud, kVsync, kFrameRate, kFpsCounter, kVrBack}},
@@ -233,6 +238,7 @@ const Page kPages[] = {
     {kSoundMenu, kMainPage, "SOUND AND LANGUAGE", {kAudioOut, kLanguage, kVrBack}},
     {kCheatMenu, kMainPage, "CHEATS",
      {kCheatHealth, kCheatAmmo, kCheatBoost, kCheatPlanes, kCheatMoney, kCheatTokens, kCheatKeys, kVrBack}},
+    {kDlcMenu, kMainPage, "DOWNLOADABLE CONTENT", {kDlcImport, kDlcOn, kDlcCampaign, kVrBack}},
 };
 
 int g_page = kMainPage;
@@ -309,11 +315,15 @@ AiState Ai() {
             status.made, status.total};
 }
 
+bool g_imported = false;  // DLC since the AI textures row was last looked at
+
 // the AI textures row: whether textures\ai\ is complete, looked at again after each run of a step
 AiState AiTex() {
-    static bool was_running = true, ready = false;
+    static bool was_running = true, ready = false, planes = false;  // planes: they have paint of their own to make
     bool running = ai_movies::Running();
-    if (was_running && !running) ready = ai_movies::TexturesReady();
+    if ((was_running && !running) || planes != campaign_planes::g_on || g_imported) ready = ai_movies::TexturesReady();
+    g_imported = false;
+    planes = campaign_planes::g_on;
     was_running = running;
     return {running && ai_movies::Current() == ai_movies::Job::Textures, ready, 0, GameReady() ? 1 : 0};
 }
@@ -362,11 +372,39 @@ int ResolutionIndex(const app::Settings& s) {
     return 0;
 }
 
+// the DLC imported so far, looked up again after an import
+bool g_dlc_checked = false;
+std::string g_dlc_message;  // how the last import went
+std::string g_planes_lack;  // the DLC planes that are not there
+const dlc::Installed& Dlc() {
+    static dlc::Installed now;
+    if (!g_dlc_checked) now = dlc::Check(), g_planes_lack = now.planes ? campaign_planes::Lacks() : "";
+    g_dlc_checked = true;
+    return now;
+}
+
+// an import that is done: picking the DLC was asking for it, so it is on
+void TakeImport() {
+    dlc::Result imported;
+    if (!dlc::TakeDone(imported)) return;
+    g_dlc_message = imported.message;
+    g_dlc_checked = false;
+    if (!imported.ok) return;
+    g_imported = true;
+    dlc::g_on = true;
+    app::Save();
+}
+
 const char* Label(int row) {
     switch (row) {
         case kStart: return "START GAME";
         case kGame: return "Game";
         case kStore: return "Xbox Store version";
+        case kSave: return "Import a save";
+        case kDlcMenu: return "Downloadable content";
+        case kDlcImport: return "Import";
+        case kDlcOn: return "Planes, maps and modes";
+        case kDlcCampaign: return "Planes in the campaign (mod)";
         case kUpdate: return "Updates";
         case kDisplayMode: return "Display mode";
         case kResolution: return "Resolution";
@@ -453,6 +491,22 @@ const char* Note(int row) {
             else note = "Own the game from the Xbox app (PC)? Enter: finds it and makes a disc image in assets (4.4 GB, a few minutes), or pick its DefaultPackage file.";
             return note.c_str();
         }
+        case kSave:
+            return save_job::Requested()
+                       ? "The save is imported when the game starts. Enter: not this time."
+                       : "Bring a save from the Xbox Store version, xemu or an Xbox (experimental). Enter: find or choose it. The original is not changed.";
+        case kDlcMenu: return "The planes, maps and modes once offered on Xbox Live, from your own copy of them. Enter opens it.";
+        case kDlcImport:
+            if (dlc::Running()) return "Checking and copying the files...";
+            if (!g_dlc_message.empty()) return g_dlc_message.c_str();
+            return "Enter: pick your copy of the DLC, a .zip or any contentmeta.xbx in its folder. Your files are not changed.";
+        case kDlcOn:
+            if (!Dlc().Any()) return "Import your copy of the DLC first: the row above.";
+            return "Maps: Split Screen and System Link. Planes and modes: System Link. A change prepares the game's code again (about a minute).";
+        case kDlcCampaign:
+            if (!Dlc().planes) return "Import your copy of the DLC planes first: the Import row.";
+            if (!g_planes_lack.empty()) return g_planes_lack.c_str();
+            return "A mod: the DLC planes in the campaign, with upgrades, stats and prices of its own. Saves keep them; a change restarts a mission in progress.";
         case kUpdate: {
             static std::string note;  // the returned pointer outlives this frame's call
             switch (updater::GetState()) {
@@ -516,6 +570,7 @@ const char* Note(int row) {
             else if (st.complete) note = "The game's textures upscaled by AI (Real-ESRGAN, 2x) on your PC, with a sharper flight HUD, menu icons and button pictures; your own texture pack wins.";
             else if (AiFailed(ai_movies::Job::Textures)) note = ai_movies::Message() + "   Enter carries on.";
             else if (ai_movies::Running()) note = "Waits until the AI cutscenes are made.";
+            else if (campaign_planes::g_on) note = "Enter: sharpens textures and the campaign planes mod's paint with Real-ESRGAN on your graphics card (45 MB download, a few minutes).";
             else note = "Optional. Enter: downloads Real-ESRGAN (45 MB) once, then upscales the game's textures on your graphics card (a few minutes).";
             return note.c_str();
         }
@@ -567,6 +622,10 @@ std::string Value(int row) {
                 return b;
             }
             return store_job::Failed() ? "Could not import - choose file" : "Import...";
+        case kSave: return save_job::Requested() ? "On start" : "Import...";
+        case kDlcImport: return dlc::Running() ? "Importing..." : Dlc().Any() ? Dlc().Text() : "Choose...";
+        case kDlcOn: return dlc::g_on && Dlc().Any() ? "On" : "Off";
+        case kDlcCampaign: return campaign_planes::g_on && Dlc().planes ? "On" : "Off";
         case kUpdate:
             switch (updater::GetState()) {
                 case updater::State::Checking: return "Checking...";
@@ -772,6 +831,14 @@ void Change(int row, int d) {
         case kAudioOut: s.audio_output = Step(kAudio, s.audio_output, d); break;
         case kLanguage: s.language = Step(kLanguages, s.language, d); break;
         case kLauncherAtStart: g_show = !g_show; break;
+        case kDlcOn:
+            if (!Dlc().Any()) return;
+            dlc::g_on = !dlc::g_on;
+            break;
+        case kDlcCampaign:
+            if (!Dlc().planes) return;
+            campaign_planes::g_on = !campaign_planes::g_on;
+            break;
         case kUpdate:
             updater::g_check = !updater::g_check;
             if (updater::g_check && updater::GetState() == updater::State::Idle) updater::StartCheck();
@@ -779,6 +846,18 @@ void Change(int row, int d) {
         default: return;
     }
     app::Save();
+}
+
+// the key or click that closed a dialog must not reach the launcher
+void DropInput() {
+    MSG m;
+    while (PeekMessageW(&m, g_hwnd, WM_KEYFIRST, WM_KEYLAST, PM_REMOVE)) {}
+    while (PeekMessageW(&m, g_hwnd, WM_MOUSEFIRST, WM_MOUSELAST, PM_REMOVE)) {}
+    ImGuiIO& io = ImGui::GetIO();
+    io.ClearEventsQueue();
+    io.ClearInputKeys();
+    io.ClearInputMouse();
+    g_input_cooldown = 15;
 }
 
 // a file dialog for the Store package (DefaultPackage has no extension); the path, or empty
@@ -792,15 +871,24 @@ std::filesystem::path BrowsePackage() {
     of.lpstrTitle = L"Choose the game's DefaultPackage file (in XboxGames\\<game>\\Content\\Game)";
     of.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
     bool picked = GetOpenFileNameW(&of) != 0;
-    MSG m;  // the closing key or click must not reach the launcher (as in BrowseGame)
-    while (PeekMessageW(&m, g_hwnd, WM_KEYFIRST, WM_KEYLAST, PM_REMOVE)) {}
-    while (PeekMessageW(&m, g_hwnd, WM_MOUSEFIRST, WM_MOUSELAST, PM_REMOVE)) {}
-    ImGuiIO& io = ImGui::GetIO();
-    io.ClearEventsQueue();
-    io.ClearInputKeys();
-    io.ClearInputMouse();
-    g_input_cooldown = 15;
+    DropInput();
     return picked ? std::filesystem::path(file) : std::filesystem::path();
+}
+
+// Enter or a click on the DLC's Import row: a file dialog for the .zip, or a pack's contentmeta.xbx for its folder
+void DlcAction() {
+    if (dlc::Running()) return;
+    wchar_t file[MAX_PATH] = {};
+    OPENFILENAMEW of{sizeof(of)};
+    of.hwndOwner = g_hwnd;
+    of.lpstrFilter = L"DLC (.zip or contentmeta.xbx)\0*.zip;contentmeta.xbx\0All files\0*.*\0";
+    of.lpstrFile = file;
+    of.nMaxFile = MAX_PATH;
+    of.lpstrTitle = L"Choose your copy of the DLC: its .zip, or any contentmeta.xbx in its folder";
+    of.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    bool picked = GetOpenFileNameW(&of) != 0;
+    DropInput();
+    if (picked) dlc::Start(file);
 }
 
 // Enter or a click on Xbox Store version: stop a run, else import the install found on this PC, else ask for the file
@@ -815,6 +903,54 @@ void StoreAction() {
     if (!found.empty() && !store_job::Failed()) package = found.front();
     else package = store_import::ResolvePackage(BrowsePackage());
     if (!package.empty()) store_job::Start(package);
+}
+
+// a folder dialog for a save; the path, or empty
+std::filesystem::path BrowseSaves() {
+    std::filesystem::path picked;
+    HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    IFileOpenDialog* dialog = nullptr;
+    if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog)))) {
+        DWORD options = 0;
+        dialog->GetOptions(&options);
+        dialog->SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR);
+        dialog->SetTitle(L"Choose the save folder (it holds CrimsonData.txt), or a folder above it");
+        IShellItem* item = nullptr;
+        if (SUCCEEDED(dialog->Show(g_hwnd)) && SUCCEEDED(dialog->GetResult(&item))) {
+            PWSTR path = nullptr;
+            if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path))) picked = path;
+            CoTaskMemFree(path);
+            item->Release();
+        }
+        dialog->Release();
+    }
+    if (SUCCEEDED(com)) CoUninitialize();
+    MSG m;  // the closing key or click must not reach the launcher (as in BrowseGame)
+    while (PeekMessageW(&m, g_hwnd, WM_KEYFIRST, WM_KEYLAST, PM_REMOVE)) {}
+    while (PeekMessageW(&m, g_hwnd, WM_MOUSEFIRST, WM_MOUSELAST, PM_REMOVE)) {}
+    ImGuiIO& io = ImGui::GetIO();
+    io.ClearEventsQueue();
+    io.ClearInputKeys();
+    io.ClearInputMouse();
+    g_input_cooldown = 15;
+    return picked;
+}
+
+// Enter or a click on Import a save: the Store version's saves on this PC or a folder; again: not this time
+void SaveAction() {
+    if (save_job::Requested()) return save_job::Request({});
+    std::filesystem::path source = save_job::FindStore();
+    if (!source.empty()) {
+        int answer = MessageBoxW(g_hwnd,
+                                 L"Saves of the Xbox Store version were found on this PC.\n\nYes: import those.\nNo: choose "
+                                 L"another save folder (xemu, Xbox).",
+                                 L"Import a save", MB_YESNOCANCEL | MB_ICONQUESTION);
+        g_input_cooldown = 15;
+        if (answer == IDCANCEL) return;
+        if (answer == IDNO) source.clear();
+    }
+    if (source.empty()) source = BrowseSaves();
+    save_job::Request(source);
 }
 
 // Enter or a click on AI cutscenes: stop a run, else make what is missing, else switch them on or off
@@ -839,7 +975,7 @@ void AiTexAction() {
     }
 }
 
-bool HasOption(int row) { return row != kStart && row != kGame && row != kStore && row != kQuit && row != kBindings && row != kReset && row != kStereoReset && row != kVrBack && PageOf(row) < 0; }
+bool HasOption(int row) { return row != kStart && row != kGame && row != kStore && row != kSave && row != kDlcImport && row != kQuit && row != kBindings && row != kReset && row != kStereoReset && row != kVrBack && PageOf(row) < 0; }
 
 // the second press of Reset settings; the launcher's own rows show the defaults at once
 void ResetSettings() {
@@ -1136,12 +1272,12 @@ Result Draw(int& sel, float scale) {
         if (hover && (io.MouseDelta.x != 0 || io.MouseDelta.y != 0)) sel = r;
         if (r == sel) DrawHighlight(dl, a, b, fs, scale);
         float ty = a.y + (row_h - fs) / 2;
-        bool action = r == kStart || r == kGame || r == kStore || r == kQuit || r == kBindings || r == kUpdate || r == kReset || r == kStereoReset || PageOf(r) >= 0 || r == kVrBack ||
+        bool action = r == kStart || r == kGame || r == kStore || r == kSave || r == kDlcImport || r == kQuit || r == kBindings || r == kUpdate || r == kReset || r == kStereoReset || PageOf(r) >= 0 || r == kVrBack ||
                       r == kAiMovies || r == kAiTextures;
         ImU32 col = r == kStart ? (GameReady() ? kGold : kGrey) : r == sel ? kWhite : kGrey;
         dl->AddText(ImVec2(p0.x + pad, ty), r == kStart && r == sel ? kWhite : col, Label(r));
-        if (HasOption(r) || r == kGame || r == kStore || r == kBindings || PageOf(r) >= 0 || r == kStereoReset || (r == kReset && g_reset_armed)) {
-            std::string v = r == kBindings || PageOf(r) >= 0 ? std::string(">") : r == sel && r != kGame && r != kStore && r != kReset && r != kStereoReset && (r != kAiMovies || Ai().complete) && (r != kAiTextures || AiTex().complete) ? "<  " + Value(r) + "  >" : Value(r);
+        if (HasOption(r) || r == kGame || r == kStore || r == kSave || r == kDlcImport || r == kBindings || PageOf(r) >= 0 || r == kStereoReset || (r == kReset && g_reset_armed)) {
+            std::string v = r == kBindings || PageOf(r) >= 0 ? std::string(">") : r == sel && r != kGame && r != kStore && r != kSave && r != kDlcImport && r != kReset && r != kStereoReset && (r != kAiMovies || Ai().complete) && (r != kAiTextures || AiTex().complete) ? "<  " + Value(r) + "  >" : Value(r);
             float vw = ImGui::CalcTextSize(v.c_str()).x;
             ImU32 vc = r == kGame && g_game.probe != app::GameProbe::Match ? kAccent
                        : r == kUpdate && updater::GetState() == updater::State::Available ? kGold
@@ -1161,9 +1297,12 @@ Result Draw(int& sel, float scale) {
         if (sel == kStart && !GameReady()) sel = kGame;
         else if (sel == kStart && Updating()) sel = kUpdate;  // the update first: it may replace the compiler
         else if (sel == kStart && store_job::Running()) sel = kStore;  // the import first: the game would start from a half image
+        else if (sel == kStart && dlc::Running()) g_page = kDlcPage, sel = kDlcImport;
         else if (sel == kStart) result = Result::Start;
         else if (sel == kGame && BrowseGame() && GameReady()) sel = kStart;  // next Enter starts the game
         else if (sel == kStore) StoreAction();
+        else if (sel == kSave) SaveAction();
+        else if (sel == kDlcImport) DlcAction();
         else if (sel == kQuit) result = Result::Quit;
         else if (sel == kBindings) OpenBindings();
         else if (PageOf(sel) >= 0) {
@@ -1190,6 +1329,7 @@ Result Draw(int& sel, float scale) {
             if (GameReady() && g_page == kMainPage) sel = kStart;
         }
     }
+    TakeImport();
     // starting the game or leaving stops the cutscene step: the game would share the graphics card with it
     if (result != Result::Pending && ai_movies::Running()) ai_movies::Stop();
     // an update being written must finish first; once in place the launcher closes and the new version starts
@@ -1348,6 +1488,8 @@ bool Run() {
     dev->Release();
     DestroyWindow(hwnd);
     UnregisterClassW(wc.lpszClassName, inst);
+    dlc::Shutdown();        // a running import finishes, it takes seconds
+    TakeImport();
     store_job::Shutdown();  // a running import stops and cleans up its staging file
     app::Save();
     if (g_restart && !updater::Relaunch())

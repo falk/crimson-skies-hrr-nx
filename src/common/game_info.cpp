@@ -1,6 +1,9 @@
 #include "app/app.h"
 #include "ai_movies.h"
+#include "campaign_hooks.h"
+#include "campaign_planes.h"
 #include "cheats.h"
+#include "dlc.h"
 #include "feedback.h"
 #include "fps_overlay.h"
 #include "frame_rate.h"
@@ -8,6 +11,7 @@
 #include "kbm.h"
 #include "launcher.h"
 #include "quit_box.h"
+#include "save_job.h"
 #include "stereo_keys.h"
 #include "store_job.h"
 #include "updater.h"
@@ -50,13 +54,53 @@ bool GameArgument() {
 
 // the launcher first, which may change any setting; then what depends on the settings
 void Startup() {
+    save_job::Defer();  // before the steps below, which may end the program
+    // --import-dlc: the DLC import, no game; first, as the setup step may have more to do, and as it saves the settings,
+    // where the game of --game does not belong
+    int failed = 0;
+    if (dlc::Wanted()) {
+        failed = dlc::Run();
+        const bool more = store_job::Wanted() || dlc::HasArgument(L"--ai-movies") || dlc::HasArgument(L"--ai-textures") ||
+                          campaign_planes::Wanted();
+        if (!more) std::exit(failed);  // the other steps do not need the DLC
+    }
+    const std::string own = app::Get().game_path;
     bool named = GameArgument();
-    if (store_job::Wanted()) std::exit(store_job::Run());  // --import-store: the Xbox Store conversion alone, no game
+    if (store_job::Wanted()) {  // --import-store: the Xbox Store conversion, no game; the planes after it, as they need one
+        std::string image;
+        int rc = store_job::Run(image);
+        if (!rc && campaign_planes::Wanted()) {
+            if (!image.empty()) app::Get().game_path = image;  // --game may name the Store package
+            rc = campaign_planes::Run(own);
+        }
+        std::exit(rc || failed);
+    }
     if (named) store_job::FromGameArgument(app::Get().game_path);  // --game named a Store package: imported first
-    if (ai_movies::Wanted()) std::exit(ai_movies::Run());  // the setup step (AI cutscenes) alone, no game
+    if (campaign_planes::Wanted()) {  // --prepare --campaign-planes: the planes' files, no game; it saves the settings too
+        failed |= campaign_planes::Run(own);
+        if (!dlc::HasArgument(L"--ai-movies") && !dlc::HasArgument(L"--ai-textures")) std::exit(failed);
+    }
+    if (ai_movies::Wanted()) std::exit(ai_movies::Run() || failed);  // the setup step (AI cutscenes) alone, no game
     updater::Cleanup();  // what an update left: the previous version's files
     if (launcher::Wanted() && !launcher::Run()) std::exit(0);
     frame_rate::Init();
+}
+
+// the image in memory, before its entry point runs: a save import, then what the campaign planes set in it
+void Loaded() {
+    save_job::Loaded();
+    campaign_hooks::Loaded();
+}
+
+// The game's program before it is translated: with the DLC on, the title update merged in, if its data is there too. The
+// campaign planes check that program and may change the update's data, so all of it is decided before anything is used
+void Program(std::vector<uint8_t>& xbe) {
+    const std::vector<uint8_t> before = xbe;
+    dlc::Program(xbe);
+    campaign_planes::Prepare(xbe);
+    const bool good = dlc::Prepare();
+    if (!good) xbe = before;
+    campaign_planes::Start(good);
 }
 
 // window messages: the quit box first, then the 3D keys (some are Ctrl with a key of the others), the FPS overlay's
@@ -117,6 +161,8 @@ const app::GameInfo app::kGame = {
                 {"game_fps", nullptr, &frame_rate::g_fps},    // 30 (original) to 240
                 {"camera_sway", nullptr, &frame_rate::g_sway},  // turbulence sway of the camera, percent
                 {"launcher", &launcher::g_show, nullptr},     // the pre-game launcher
+                {"dlc", &dlc::g_on, nullptr},                 // the imported DLC: planes, maps and modes
+                {"campaign_planes", &campaign_planes::g_on, nullptr},  // the DLC's planes in the campaign
                 {"check_updates", &updater::g_check, nullptr},  // the launcher asks GitHub for a newer release
                 {"impulse_triggers", &feedback::g_triggers, nullptr},  // trigger motors follow the game's rumble
                 {"crash_rumble", &feedback::g_crash, nullptr},         // collisions held and faded
@@ -139,7 +185,7 @@ const app::GameInfo app::kGame = {
     .load = LoadMore,                      // reads more from the settings file's toml::table
     .save = SaveMore,                      // writes more into it
     .init = Startup,                      // after the settings load, before the window and boot
-    .loaded = nullptr,                    // image in memory, before its entry point runs
+    .loaded = Loaded,                     // image in memory, before its entry point runs
     .window = nullptr,                    // the game window is up
     .message = Message,      // window messages first; true takes one
     .ui = Ui,              // ImGui drawing each frame
@@ -148,6 +194,10 @@ const app::GameInfo app::kGame = {
     // the untouched USA retail xbe (Microsoft's section digests intact). The port was recompiled from a copy that
     // extract-xiso's default media patch had changed (one jge made a jmp in the disc check, file offset 0x1B86CF,
     // sha1 bc4a99ad...); the code is otherwise the same, at the same addresses, so the same config runs both
-    .releases = {{"default.xbe", "65f5d29d6ea165fdee110790040a569ca2aa6a5f"}},
+    // the second: the Australian Xbox Store copy (issue #24). Same sections, header and remaining bytes as the
+    // untouched USA xbe; only the signature and certificate differ (region 4, version 3)
+    .releases = {{"default.xbe", "65f5d29d6ea165fdee110790040a569ca2aa6a5f"},
+                 {"default.xbe", "05f06eee9c6d494a94cf8739db9501ad1eba7e0b"}},
     .version = CS_VERSION,  // the log's first line
+    .program = Program,
 };

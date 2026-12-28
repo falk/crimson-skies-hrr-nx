@@ -24,6 +24,9 @@
 #include <vector>
 
 #include "app/app.h"
+#include "campaign_planes.h"
+#include "dlc.h"
+#include "game_path.h"
 #include "core/log.h"
 #include "gpu/texture.h"
 #include "gpu/texturedumper.h"
@@ -141,11 +144,9 @@ void ReadHeader(const uint8_t* h, Movie& m) {
     if (u32(0x1C) && u32(0x20)) m.fps_num = u32(0x1C), m.fps_den = u32(0x20);
 }
 
-// the game as chosen: a disc image, or the folder of the extracted game (picked as the folder or its default.xbe)
+// the game as the port would run it (game_path.h); a chosen default.xbe means its folder
 fs::path GamePath() {
-    fs::path path = app::Get().game_path.empty()
-                        ? app::DefaultGamePath()
-                        : fs::path(reinterpret_cast<const char8_t*>(app::Get().game_path.c_str()));
+    fs::path path = ::GamePath();
     if (Lower(path.extension().string()) == ".xbe") path = path.parent_path();
     return path;
 }
@@ -375,8 +376,7 @@ bool MakeMovie(const Game& g, const Movie& m, const fs::path& ffmpeg, const fs::
 }  // namespace
 
 bool Wanted() {
-    const wchar_t* cmd = GetCommandLineW();
-    return std::wcsstr(cmd, L"--ai-movies") || std::wcsstr(cmd, L"--ai-textures") || std::wcsstr(cmd, L"--prepare");
+    return dlc::HasArgument(L"--ai-movies") || dlc::HasArgument(L"--ai-textures") || dlc::HasArgument(L"--prepare");
 }
 
 Status Check() {
@@ -723,6 +723,25 @@ int MakeTextures() {
     return 0;
 }
 
+// the DLC planes' paint, with the planes in the campaign (campaign_planes.h)
+int MakePlanePaint() {
+    if (campaign_planes::PaintReady()) return 0;
+    g_base += g_span, g_span /= 19;
+    fs::path upscaler = GetTool(kUpscaler, 0.0, 0.5);
+    if (upscaler.empty()) return 1;
+    SayProgress(0.5, "Upscaling the paint of the campaign planes");
+    std::string why;
+    bool ok = campaign_planes::MakePaint([&](const fs::path& in, const fs::path& up) {
+        return RunTool(upscaler, L"-i " + Q(in) + L" -o " + Q(up) + L" -n realesrgan-x4plus -s 4 -f png", upscaler.parent_path());
+    }, why);
+    if (!ok) {
+        Say("The paint of the campaign planes was not made: %s.", why.c_str());
+        return 1;
+    }
+    SayProgress(1, "AI textures made, the campaign planes' paint too");
+    return 0;
+}
+
 int MakeMovies() {
     SayProgress(0, "Looking for the game's movies");
     Game g = FindMovies();
@@ -780,8 +799,7 @@ int MakeMovies() {
 int Run() {
     // the log also writes to stderr: the step's output is only its own lines (the log file keeps them all)
     std::freopen("NUL", "w", stderr);
-    const wchar_t* cmd = GetCommandLineW();
-    bool movies = std::wcsstr(cmd, L"--ai-movies"), textures = std::wcsstr(cmd, L"--ai-textures");
+    bool movies = dlc::HasArgument(L"--ai-movies"), textures = dlc::HasArgument(L"--ai-textures");
     // RecompLauncher's setup step without a tick: the game builds its code at its first start
     if (!movies && !textures) {
         SayProgress(1, "Nothing to prepare");
@@ -792,7 +810,9 @@ int Run() {
     // the textures take minutes, the cutscenes most of an hour: the bar is split by time
     if (textures) {
         g_base = 0, g_span = movies ? 0.1 : 1.0;
+        if (!campaign_planes::PaintReady()) g_span *= 0.95;
         rc = MakeTextures();
+        if (rc == 0) rc = MakePlanePaint();
     }
     if (movies && rc == 0) {
         g_base = textures ? 0.1 : 0, g_span = textures ? 0.9 : 1.0;
@@ -847,7 +867,7 @@ void Start(Job job) {
     wchar_t self[MAX_PATH];
     GetModuleFileNameW(nullptr, self, MAX_PATH);
     std::wstring cmd = L"\"" + std::wstring(self) + (job == Job::Textures ? L"\" --ai-textures" : L"\" --ai-movies") +
-                       L" --no-launcher";
+                       L" --no-launcher" + (campaign_planes::On() ? L" --campaign-planes" : L" --no-campaign-planes");
     if (!app::Get().game_path.empty()) cmd += L" \"--game=" + Wide(app::Get().game_path) + L"\"";
     SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
     HANDLE read = nullptr, write = nullptr;
@@ -901,7 +921,7 @@ bool Running() { return g_running; }
 Job Current() { return g_job; }
 double Progress() { return g_progress; }
 bool Failed() { return g_failed; }
-bool TexturesReady() { return TexturesMade(); }
+bool TexturesReady() { return TexturesMade() && campaign_planes::PaintReady(); }
 
 std::string Message() {
     std::lock_guard<std::mutex> lock(g_mu);

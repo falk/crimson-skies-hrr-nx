@@ -40,6 +40,69 @@
         { "label": "200%", "set": { "render_percent": "200" } }
       ],
       "defaults": { "render_percent": "100" }
+    },
+    {
+      "id": "cheat_health", "label": "Invincible", "group": "Cheats",
+      "help": "The game's own god cheat, at every spawn.",
+      "choices": [
+        { "label": "Off", "set": { "cheat_health": "false" } },
+        { "label": "On", "set": { "cheat_health": "true" } }
+      ],
+      "defaults": { "cheat_health": "false" }
+    },
+    {
+      "id": "cheat_ammo", "label": "Unlimited secondary ammo", "group": "Cheats",
+      "help": "Secondary weapons stay full.",
+      "choices": [
+        { "label": "Off", "set": { "cheat_ammo": "false" } },
+        { "label": "On", "set": { "cheat_ammo": "true" } }
+      ],
+      "defaults": { "cheat_ammo": "false" }
+    },
+    {
+      "id": "cheat_boost", "label": "Unlimited boost", "group": "Cheats",
+      "help": "The afterburner never runs out.",
+      "choices": [
+        { "label": "Off", "set": { "cheat_boost": "false" } },
+        { "label": "On", "set": { "cheat_boost": "true" } }
+      ],
+      "defaults": { "cheat_boost": "false" }
+    },
+    {
+      "id": "cheat_planes", "label": "All planes", "group": "Cheats",
+      "help": "Every plane unlocked and upgradable while it's on. Unlocks aren't saved; upgrades you buy are.",
+      "choices": [
+        { "label": "Off", "set": { "cheat_planes": "false" } },
+        { "label": "On", "set": { "cheat_planes": "true" } }
+      ],
+      "defaults": { "cheat_planes": "false" }
+    },
+    {
+      "id": "cheat_money", "label": "Unlimited money", "group": "Cheats",
+      "help": "999,999 money and buying costs nothing. Your save keeps its real money; money earned while it's on isn't kept.",
+      "choices": [
+        { "label": "Off", "set": { "cheat_money": "false" } },
+        { "label": "On", "set": { "cheat_money": "true" } }
+      ],
+      "defaults": { "cheat_money": "false" }
+    },
+    {
+      "id": "cheat_tokens", "label": "Unlimited upgrade tokens", "group": "Cheats",
+      "help": "999 upgrade tokens and upgrades cost none. Your save keeps its real tokens; tokens earned while it's on aren't kept.",
+      "choices": [
+        { "label": "Off", "set": { "cheat_tokens": "false" } },
+        { "label": "On", "set": { "cheat_tokens": "true" } }
+      ],
+      "defaults": { "cheat_tokens": "false" }
+    },
+    {
+      "id": "cheat_keys", "label": "Cheat keys in game", "group": "Cheats",
+      "help": "F5 health, F6 ammo, F7 boost, F8 planes, F9 money, F10 tokens turn each cheat on or off while you play.",
+      "choices": [
+        { "label": "On", "set": { "cheat_keys": "true" } },
+        { "label": "Off", "set": { "cheat_keys": "false" } }
+      ],
+      "defaults": { "cheat_keys": "true" }
     }
   ],
   "folders": {

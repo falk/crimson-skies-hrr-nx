@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <filesystem>
@@ -77,6 +78,14 @@ constexpr VkImageUsageFlags kDepthUsage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMEN
                                           VK_IMAGE_USAGE_TRANSFER_DST_BIT;
 constexpr VkColorComponentFlags kAllChannels =
     VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+
+// Metal, and so MoltenVK, has no geometry shaders: there a point is an instance of a quad (PointQuadHlsl)
+#ifdef __APPLE__
+constexpr bool kPointQuads = true;
+#else
+constexpr bool kPointQuads = false;
+#endif
+constexpr uint64_t kPointQuadSalt = 0xA5A500000000;  // the PointQuadHlsl variant's cache key, apart from VertexKey's salts
 
 // Vulkan renderers started and not yet gone: VulkanSupported leaves the loaded functions to them
 std::atomic<int> g_started{0};
@@ -440,6 +449,12 @@ struct Pic : Picture {
     uint32_t next = 0;
 };
 
+// XBE_VK_COMPAT=1 takes the Vulkan 1.1 path on a newer GPU too, to test it
+bool ForceCompat() {
+    const char* v = std::getenv("XBE_VK_COMPAT");
+    return v && *v && *v != '0';
+}
+
 // by PassBlend
 constexpr VkBlendFactor kPassSrc[] = {VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_SRC_ALPHA,
                                       VK_BLEND_FACTOR_ZERO, VK_BLEND_FACTOR_ONE};
@@ -667,6 +682,10 @@ private:
     void UploadTransition(Image& img, VkImageLayout to);
     void BeginRendering(Image* color, Image* depth);
     void EndRendering();
+    // the 1.1 path's stand-ins for dynamic rendering
+    VkRenderPass RenderPassFor(VkFormat color, VkFormat depth, uint32_t samples);
+    VkFramebuffer FramebufferFor(const Image* color, const Image* depth, VkRenderPass pass);
+    void ForgetFramebuffers(VkImageView view);
     void SetViewport(float x, float y, float w, float h);
     void SetScissor(const RECT& r);
     void SetFullViewport(uint32_t w, uint32_t h);
@@ -849,6 +868,11 @@ private:
 
     // the open render pass instance
     bool rendering_ = false;
+    bool compat_ = false;  // the Vulkan 1.1 path
+    uint32_t api_ = 0;     // the instance's version
+    std::mutex passes_lock_;  // pipelines are built on other threads
+    std::map<std::array<uint32_t, 3>, VkRenderPass> render_passes_;  // by colour format, depth format, samples
+    std::map<std::array<VkImageView, 2>, VkFramebuffer> framebuffers_;  // by colour and depth view
     Image* open_color_ = nullptr;
     Image* open_depth_ = nullptr;
     bool attachments_written_ = false;  // an instance ended since the last barrier over attachment writes
@@ -869,6 +893,11 @@ private:
     uint32_t bb_h_ = 0;
     bool vsync_ = true;
     bool swap_stale_ = false;  // out of date or suboptimal: made again at the next present
+#ifdef __ANDROID__
+    bool RenewSurface();         // false while there is nothing to draw on
+    bool surface_lost_ = false;  // Android took the window's surface away
+    uint32_t foreground_ = 0;    // linuxwin::ForegroundCount when the surface was made
+#endif
     bool minimized_ = false;
     VkDescriptorPool ui_pool_ = VK_NULL_HANDLE;
     bool ui_ready_ = false;
@@ -985,7 +1014,7 @@ bool VulkanBackend::Init(uint32_t width, uint32_t height) {
 #ifdef _WIN32
         LOGE("vulkan: vulkan-1.dll not found");
 #else
-        LOGE("vulkan: libvulkan.so.1 not found");
+        LOGE("vulkan: the Vulkan library (libvulkan.so.1, on macOS libMoltenVK.dylib) was not found");
 #endif
         return false;
     }
@@ -1070,6 +1099,8 @@ VulkanBackend::~VulkanBackend() {
         DestroyImage(lut_);
         for (Image& i : out_) DestroyImage(i);
         vkDestroyDescriptorPool(device_, ui_pool_, nullptr);
+        for (auto& [key, fb] : framebuffers_) vkDestroyFramebuffer(device_, fb, nullptr);
+        for (auto& [key, pass] : render_passes_) vkDestroyRenderPass(device_, pass, nullptr);
         vkDestroyPipelineLayout(device_, layout_, nullptr);
         vkDestroyDescriptorSetLayout(device_, set_layout_, nullptr);
         memory_.Release();
@@ -1082,13 +1113,14 @@ VulkanBackend::~VulkanBackend() {
 bool VulkanBackend::CreateInstance() {
     uint32_t version = 0;
     vkEnumerateInstanceVersion(&version);
-    if (version < VK_API_VERSION_1_3) {
-        LOGE("vulkan: version %u.%u, 1.3 is needed", VK_API_VERSION_MAJOR(version), VK_API_VERSION_MINOR(version));
+    if (version < VK_API_VERSION_1_1) {
+        LOGE("vulkan: version %u.%u, 1.1 is needed", VK_API_VERSION_MAJOR(version), VK_API_VERSION_MINOR(version));
         return false;
     }
     VkApplicationInfo ai{VK_STRUCTURE_TYPE_APPLICATION_INFO};
     ai.pApplicationName = app::kGame.log;
-    ai.apiVersion = VK_API_VERSION_1_3;
+    ai.apiVersion = version < VK_API_VERSION_1_3 || ForceCompat() ? VK_API_VERSION_1_1 : VK_API_VERSION_1_3;
+    api_ = ai.apiVersion;
 #ifdef _WIN32
     std::vector<const char*> extensions = {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_WIN32_SURFACE_EXTENSION_NAME};
 #else
@@ -1102,12 +1134,21 @@ bool VulkanBackend::CreateInstance() {
     vkEnumerateInstanceExtensionProperties(nullptr, &n, nullptr);
     std::vector<VkExtensionProperties> available(n);
     vkEnumerateInstanceExtensionProperties(nullptr, &n, available.data());
+#ifdef __APPLE__
+    // a Vulkan loader hides MoltenVK unless asked for portability drivers; MoltenVK on its own knows no such thing
+    const bool portability = HasExtension(available, VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME);
+    std::erase_if(extensions, [](const char* e) { return !std::strcmp(e, VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME); });
+    if (portability) extensions.push_back(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME);
+#endif
     colorspace_ext_ = HasExtension(available, VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME);
     if (colorspace_ext_) extensions.push_back(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME);
     VkInstanceCreateInfo ci{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
     ci.pApplicationInfo = &ai;
     ci.enabledExtensionCount = uint32_t(extensions.size());
     ci.ppEnabledExtensionNames = extensions.data();
+#ifdef __APPLE__
+    if (portability) ci.flags |= VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR;
+#endif
     if (vkCreateInstance(&ci, nullptr, &instance_) != VK_SUCCESS) {
         instance_ = VK_NULL_HANDLE;
         LOGE("vulkan: no instance");
@@ -1155,7 +1196,7 @@ int PresentingFamily(VkPhysicalDevice pd, VkSurfaceKHR surface) {
 
 // what the renderer cannot draw without: Vulkan 1.3's dynamic rendering, synchronization 2 and timeline semaphores,
 // BC textures, geometry shaders for points, push descriptors, a swap chain and a sampled, stencilled float depth
-bool Usable(VkPhysicalDevice pd, const VkPhysicalDeviceProperties& p) {
+bool Native(VkPhysicalDevice pd, const VkPhysicalDeviceProperties& p) {
     if (p.apiVersion < VK_API_VERSION_1_3) return false;
     uint32_t n = 0;
     vkEnumerateDeviceExtensionProperties(pd, nullptr, &n, nullptr);
@@ -1172,8 +1213,40 @@ bool Usable(VkPhysicalDevice pd, const VkPhysicalDeviceProperties& p) {
     VkPhysicalDeviceVulkan12Features f12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES, &f13};
     VkPhysicalDeviceFeatures2 f{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &f12};
     vkGetPhysicalDeviceFeatures2(pd, &f);
-    return f.features.textureCompressionBC && f.features.geometryShader && f12.timelineSemaphore &&
+    return f.features.textureCompressionBC && (f.features.geometryShader || kPointQuads) && f12.timelineSemaphore &&
            f13.dynamicRendering && f13.synchronization2;
+}
+
+// the Vulkan 1.1 path (older phones): render passes, and synchronization 2, timeline semaphores and dynamic
+// primitive topology as extensions
+bool Compat(VkPhysicalDevice pd, const VkPhysicalDeviceProperties& p) {
+    if (p.apiVersion < VK_API_VERSION_1_1) return false;
+    uint32_t n = 0;
+    vkEnumerateDeviceExtensionProperties(pd, nullptr, &n, nullptr);
+    std::vector<VkExtensionProperties> ext(n);
+    vkEnumerateDeviceExtensionProperties(pd, nullptr, &n, ext.data());
+    for (const char* name : {VK_KHR_SWAPCHAIN_EXTENSION_NAME, VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME,
+                             VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME, VK_KHR_TIMELINE_SEMAPHORE_EXTENSION_NAME,
+                             VK_EXT_EXTENDED_DYNAMIC_STATE_EXTENSION_NAME})
+        if (!HasExtension(ext, name)) return false;
+    constexpr VkFormatFeatureFlags depth_need =
+        VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
+    VkFormatProperties fp;
+    vkGetPhysicalDeviceFormatProperties(pd, kDepthVk, &fp);
+    if ((fp.optimalTilingFeatures & depth_need) != depth_need) return false;
+    VkPhysicalDeviceExtendedDynamicStateFeaturesEXT eds{
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_FEATURES_EXT};
+    VkPhysicalDeviceTimelineSemaphoreFeatures tl{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES, &eds};
+    VkPhysicalDeviceSynchronization2Features s2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES, &tl};
+    VkPhysicalDeviceFeatures2 f{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &s2};
+    vkGetPhysicalDeviceFeatures2(pd, &f);
+    return f.features.textureCompressionBC && f.features.geometryShader && tl.timelineSemaphore &&
+           s2.synchronization2 && eds.extendedDynamicState;
+}
+
+// api: the version the instance asked for; 1.3's own functions need it, whatever the device offers
+bool Usable(VkPhysicalDevice pd, const VkPhysicalDeviceProperties& p, uint32_t api) {
+    return (api >= VK_API_VERSION_1_3 && Native(pd, p)) || Compat(pd, p);
 }
 
 // the dedicated GPU first on hybrid laptops, as Direct3D asks for the high performance one
@@ -1196,20 +1269,26 @@ bool VulkanBackend::PickDevice() {
         VkPhysicalDeviceProperties p;
         vkGetPhysicalDeviceProperties(pd, &p);
         int family = PresentingFamily(pd, surface_);
-        bool usable = family >= 0 && Usable(pd, p);
+        bool usable = family >= 0 && Usable(pd, p, api_);
         LOGR("Vulkan device: %s, Vulkan %u.%u%s", p.deviceName, VK_API_VERSION_MAJOR(p.apiVersion),
              VK_API_VERSION_MINOR(p.apiVersion), usable ? "" : ", lacks what the renderer needs");
-        if (!usable || DeviceRank(p.deviceType) <= best_rank) continue;
-        best_rank = DeviceRank(p.deviceType);
+        if (!usable) continue;
+        // a device that takes the 1.3 path goes before one that only takes the 1.1 path
+        bool native = api_ >= VK_API_VERSION_1_3 && Native(pd, p);
+        int rank = DeviceRank(p.deviceType) + (native ? 10 : 0);
+        if (rank <= best_rank) continue;
+        best_rank = rank;
         physical_ = pd;
         props_ = p;
+        compat_ = !native;
         family_ = uint32_t(family);
     }
     if (!physical_) {
-        LOGE("vulkan: no device with Vulkan 1.3, push descriptors, geometry shaders and BC textures");
+        LOGE("vulkan: no device with Vulkan 1.1 or newer, push descriptors, geometry shaders and BC textures");
         return false;
     }
     LOGR("Vulkan adapter: %s, driver %08X", props_.deviceName, props_.driverVersion);
+    if (compat_) LOGR("Vulkan path: 1.1 with render passes");
     ubo_align_ = std::max<VkDeviceSize>(props_.limits.minUniformBufferOffsetAlignment, 16);
     VkFormatProperties fp;
     vkGetPhysicalDeviceFormatProperties(physical_, kDepthVk, &fp);
@@ -1245,6 +1324,9 @@ bool VulkanBackend::CreateDevice() {
 
     std::vector<const char*> names = {VK_KHR_SWAPCHAIN_EXTENSION_NAME, VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME};
     if (custom_border_) names.push_back(VK_EXT_CUSTOM_BORDER_COLOR_EXTENSION_NAME);
+#ifdef __APPLE__
+    if (HasExtension(ext, "VK_KHR_portability_subset")) names.push_back("VK_KHR_portability_subset");
+#endif
     VkPhysicalDeviceCustomBorderColorFeaturesEXT want_border{
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_CUSTOM_BORDER_COLOR_FEATURES_EXT};
     want_border.customBorderColors = want_border.customBorderColorWithoutFormat = VK_TRUE;
@@ -1254,7 +1336,7 @@ bool VulkanBackend::CreateDevice() {
     if (custom_border_) want.f13.pNext = &want_border;
     VkPhysicalDeviceFeatures& f = want.f.features;
     f.textureCompressionBC = VK_TRUE;
-    f.geometryShader = VK_TRUE;
+    f.geometryShader = !kPointQuads;
     f.samplerAnisotropy = aniso_;
     f.fillModeNonSolid = wireframe_;
     // vertices past a buffer's end read zero, as Direct3D's do
@@ -1268,7 +1350,20 @@ bool VulkanBackend::CreateDevice() {
     qi.queueFamilyIndex = family_;
     qi.queueCount = 1;
     qi.pQueuePriorities = &priority;
-    VkDeviceCreateInfo di{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, &want.f};
+    VkPhysicalDeviceExtendedDynamicStateFeaturesEXT want_eds{
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_FEATURES_EXT, custom_border_ ? &want_border : nullptr,
+        VK_TRUE};
+    VkPhysicalDeviceTimelineSemaphoreFeatures want_tl{
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES, &want_eds, VK_TRUE};
+    VkPhysicalDeviceSynchronization2Features want_s2{
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES, &want_tl, VK_TRUE};
+    VkPhysicalDeviceFeatures2 want_compat{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &want_s2, want.f.features};
+    if (compat_) {
+        for (const char* name : {VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME, VK_KHR_TIMELINE_SEMAPHORE_EXTENSION_NAME,
+                                 VK_EXT_EXTENDED_DYNAMIC_STATE_EXTENSION_NAME})
+            names.push_back(name);
+    }
+    VkDeviceCreateInfo di{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, compat_ ? &want_compat : &want.f};
     di.queueCreateInfoCount = 1;
     di.pQueueCreateInfos = &qi;
     di.enabledExtensionCount = uint32_t(names.size());
@@ -1278,7 +1373,7 @@ bool VulkanBackend::CreateDevice() {
         LOGE("vulkan: no device");
         return false;
     }
-    if (const char* missing = LoadDeviceFunctions(device_)) {
+    if (const char* missing = LoadDeviceFunctions(device_, compat_)) {
         LOGE("vulkan: the driver lacks %s", missing);
         return false;
     }
@@ -1322,8 +1417,7 @@ void VulkanBackend::OpenPipelineCache() {
     GetModuleFileNameW(nullptr, exe, MAX_PATH);
     cache_file_ = dir / (std::filesystem::path(exe).stem().wstring() + L"_vulkan.bin");
 #else
-    std::error_code self_ec;
-    cache_file_ = dir / (std::filesystem::read_symlink("/proc/self/exe", self_ec).stem().string() + "_vulkan.bin");
+    cache_file_ = dir / (linuxpaths::SelfExe().stem().string() + "_vulkan.bin");
 #endif
     std::vector<uint8_t> data;
     if (FILE* f = _wfopen(cache_file_.c_str(), L"rb")) {
@@ -1452,6 +1546,11 @@ bool VulkanBackend::InitUi() {
     ii.PipelineRenderingCreateInfo = {VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
     ii.PipelineRenderingCreateInfo.colorAttachmentCount = 1;
     ii.PipelineRenderingCreateInfo.pColorAttachmentFormats = &kSwapFormat;
+    if (compat_) {
+        ii.UseDynamicRendering = false;
+        ii.RenderPass = RenderPassFor(kSwapFormat, VK_FORMAT_UNDEFINED, 1);
+        if (!ii.RenderPass) return false;
+    }
     std::lock_guard lock(app::UiLock());
     if (!ImGui_ImplVulkan_LoadFunctions(UiFunction, this) || !ImGui_ImplVulkan_Init(&ii)) {
         LOGE("vulkan: the overlay could not be set up");
@@ -1509,6 +1608,8 @@ bool VulkanBackend::CreateImage(const ImageDesc& d, Image& out) {
 }
 
 void VulkanBackend::DestroyImage(Image& i) {
+    ForgetFramebuffers(i.view);
+    ForgetFramebuffers(i.attach);
     if (i.view) vkDestroyImageView(device_, i.view, nullptr);
     if (i.attach) vkDestroyImageView(device_, i.attach, nullptr);
     if (i.stencil) vkDestroyImageView(device_, i.stencil, nullptr);
@@ -1717,6 +1818,25 @@ void VulkanBackend::BeginRendering(Image* color, Image* depth) {
         vkCmdPipelineBarrier2(Cmd(), &di);
         attachments_written_ = false;
     }
+    if (compat_) {
+        const Image* first = color ? color : depth;
+        VkRenderPassBeginInfo bi{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+        bi.renderPass = RenderPassFor(color ? color->format : VK_FORMAT_UNDEFINED,
+                                      depth ? depth->format : VK_FORMAT_UNDEFINED, first->samples);
+        bi.framebuffer = bi.renderPass ? FramebufferFor(color, depth, bi.renderPass) : VK_NULL_HANDLE;
+        bi.renderArea = {{0, 0}, {first->w, first->h}};
+        if (!bi.framebuffer) {
+            // only when the device is out of memory; the callers go on to record draws, which outside a pass
+            // would be undefined, so end here with the reason in the log
+            LOGE("vulkan: no render pass or framebuffer");
+            std::abort();
+        }
+        vkCmdBeginRenderPass(Cmd(), &bi, VK_SUBPASS_CONTENTS_INLINE);
+        rendering_ = true;
+        open_color_ = color;
+        open_depth_ = depth;
+        return;
+    }
     VkRenderingAttachmentInfo ca{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
     VkRenderingAttachmentInfo da{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
     for (VkRenderingAttachmentInfo* a : {&ca, &da}) {
@@ -1746,10 +1866,85 @@ void VulkanBackend::BeginRendering(Image* color, Image* depth) {
 
 void VulkanBackend::EndRendering() {
     if (!rendering_) return;
-    vkCmdEndRendering(Cmd());
+    if (compat_) vkCmdEndRenderPass(Cmd());
+    else vkCmdEndRendering(Cmd());
     rendering_ = false;
     open_color_ = open_depth_ = nullptr;
     attachments_written_ = true;
+}
+
+// loaded and stored, in the attachment layout throughout: the barriers outside the pass do the rest
+VkRenderPass VulkanBackend::RenderPassFor(VkFormat color, VkFormat depth, uint32_t samples) {
+    std::lock_guard lock(passes_lock_);
+    std::array<uint32_t, 3> key{uint32_t(color), uint32_t(depth), samples};
+    auto it = render_passes_.find(key);
+    if (it != render_passes_.end()) return it->second;
+    VkAttachmentDescription a[2] = {};
+    VkAttachmentReference refs[2] = {};
+    uint32_t n = 0;
+    VkSubpassDescription sub{};
+    sub.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+    for (VkFormat f : {color, depth}) {
+        bool is_depth = f == depth;
+        if (f == VK_FORMAT_UNDEFINED) continue;
+        a[n].format = f;
+        a[n].samples = VkSampleCountFlagBits(samples);
+        a[n].loadOp = a[n].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+        a[n].storeOp = a[n].stencilStoreOp = VK_ATTACHMENT_STORE_OP_STORE;
+        a[n].initialLayout = a[n].finalLayout = kAttachment;
+        refs[n] = {n, kAttachment};
+        if (is_depth) {
+            sub.pDepthStencilAttachment = &refs[n];
+        } else {
+            sub.colorAttachmentCount = 1;
+            sub.pColorAttachments = &refs[n];
+        }
+        n++;
+    }
+    VkRenderPassCreateInfo ci{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
+    ci.attachmentCount = n;
+    ci.pAttachments = a;
+    ci.subpassCount = 1;
+    ci.pSubpasses = &sub;
+    VkRenderPass pass = VK_NULL_HANDLE;
+    if (vkCreateRenderPass(device_, &ci, nullptr, &pass) != VK_SUCCESS) return VK_NULL_HANDLE;
+    return render_passes_[key] = pass;
+}
+
+VkFramebuffer VulkanBackend::FramebufferFor(const Image* color, const Image* depth, VkRenderPass pass) {
+    std::lock_guard lock(passes_lock_);
+    std::array<VkImageView, 2> key{color ? color->view : VK_NULL_HANDLE, depth ? depth->attach : VK_NULL_HANDLE};
+    auto it = framebuffers_.find(key);
+    if (it != framebuffers_.end()) return it->second;
+    VkImageView views[2];
+    uint32_t n = 0;
+    for (VkImageView v : key)
+        if (v) views[n++] = v;
+    const Image* sized = color ? color : depth;
+    VkFramebufferCreateInfo ci{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
+    ci.renderPass = pass;
+    ci.attachmentCount = n;
+    ci.pAttachments = views;
+    ci.width = sized->w;
+    ci.height = sized->h;
+    ci.layers = 1;
+    VkFramebuffer fb = VK_NULL_HANDLE;
+    if (vkCreateFramebuffer(device_, &ci, nullptr, &fb) != VK_SUCCESS) return VK_NULL_HANDLE;
+    return framebuffers_[key] = fb;
+}
+
+// before a view is destroyed: the GPU is past its last use then, and so past the framebuffer's
+void VulkanBackend::ForgetFramebuffers(VkImageView view) {
+    if (!view) return;
+    std::lock_guard lock(passes_lock_);
+    for (auto it = framebuffers_.begin(); it != framebuffers_.end();) {
+        if (it->first[0] != view && it->first[1] != view) {
+            ++it;
+            continue;
+        }
+        vkDestroyFramebuffer(device_, it->second, nullptr);
+        it = framebuffers_.erase(it);
+    }
 }
 
 // y flipped: Vulkan's clip space points down, Direct3D's up
@@ -2018,6 +2213,11 @@ VkPipeline VulkanBackend::CreateGraphicsPipeline(const PipelineParts& p) {
     ri.pColorAttachmentFormats = &p.color;
     ri.depthAttachmentFormat = ri.stencilAttachmentFormat = p.depth_format;
     VkGraphicsPipelineCreateInfo gi{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, &ri};
+    if (compat_) {
+        gi.pNext = nullptr;
+        gi.renderPass = RenderPassFor(colors ? p.color : VK_FORMAT_UNDEFINED, p.depth_format, p.samples);
+        if (!gi.renderPass) return VK_NULL_HANDLE;
+    }
     gi.stageCount = n;
     gi.pStages = stages;
     gi.pVertexInputState = p.input;
@@ -2104,7 +2304,8 @@ void VulkanBackend::Blit(VkImageView src, const float uvrect[4], const BlitOptio
     const char* hlsl = o.colour ? BlitColourHlsl() : kBlitHlsl;
     uint32_t samples = open_color_->samples;
     PassBlend blend = o.over ? PassBlend::Over : PassBlend::None;
-    VkPipeline p = EnsurePassPipeline({hlsl, "vs", "psmain", Vk(o.rtv), blend, kAllChannels, samples});
+    // the format of what is drawn into, which for the window's images need not be BGRA
+    VkPipeline p = EnsurePassPipeline({hlsl, "vs", "psmain", open_color_->format, blend, kAllChannels, samples});
     if (!p) return;
     float c[20] = {uvrect[0], uvrect[1], uvrect[2], uvrect[3],
                    o.gamma ? 1.0f : 0.0f, o.alpha ? 1.0f : 0.0f, float(o.taps), o.mul};
@@ -2415,6 +2616,7 @@ void VulkanBackend::EnsureVertexShader(const State& s, const Assembled& a, DrawS
     }
     std::string src = ReversedDepthHlsl(VertexHlsl(s, a, sh));
     if (sh.quad) src = QuadHlsl(std::move(src));
+    if (kPointQuads && a.topology == gpu::Topology::Points) src = PointQuadHlsl(std::move(src), sh.sprite);
     g_perf.shaders++;
     sh.vh = shaders_.Register(std::move(src), "main", "vs_6_0");
     shader_src_[sh.vkey] = sh.vh;
@@ -2763,8 +2965,8 @@ VkPipeline VulkanBackend::CreatePipeline(const PsoKey& k) {
     bool points = k.topo == uint32_t(Topology::Points);
     VkShaderModule vm = EnsureModule(k.vs, vs);
     VkShaderModule pm = EnsureModule(k.ps, ps);
-    VkShaderModule gm = points ? EnsurePointShader(k.sprite != 0) : VK_NULL_HANDLE;
-    if (!vm || !pm || (points && !gm)) return VK_NULL_HANDLE;
+    VkShaderModule gm = points && !kPointQuads ? EnsurePointShader(k.sprite != 0) : VK_NULL_HANDLE;
+    if (!vm || !pm || (points && !gm && !kPointQuads)) return VK_NULL_HANDLE;
     // ATTR0 to ATTR15 in register order, as the vertex shaders declare their inputs
     VkVertexInputAttributeDescription attrs[16];
     VkVertexInputBindingDescription binds[16];
@@ -2778,7 +2980,9 @@ VkPipeline VulkanBackend::CreatePipeline(const PsoKey& k) {
         na++;
         nb = std::max(nb, buffer + 1);
     }
-    for (uint32_t b = 0; b < nb; b++) binds[b] = {b, 0, VK_VERTEX_INPUT_RATE_VERTEX};
+    for (uint32_t b = 0; b < nb; b++) {
+        binds[b] = {b, 0, points && kPointQuads ? VK_VERTEX_INPUT_RATE_INSTANCE : VK_VERTEX_INPUT_RATE_VERTEX};
+    }
     VkPipelineVertexInputStateCreateInfo input{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
     input.vertexBindingDescriptionCount = nb;
     input.pVertexBindingDescriptions = binds;
@@ -2816,7 +3020,9 @@ VkPipeline VulkanBackend::CreatePipeline(const PsoKey& k) {
     blend.colorWriteMask = k.wmask;
 
     uint32_t dynamic = nb ? uint32_t(std::size(kDrawDynamic)) : kDrawDynamicNoVertices;
-    PipelineParts parts{.vs = vm, .gs = gm, .ps = pm, .input = &input, .topology = TopologyClass(k.topo),
+    const VkPrimitiveTopology topology =
+        points && kPointQuads ? VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST : TopologyClass(k.topo);
+    PipelineParts parts{.vs = vm, .gs = gm, .ps = pm, .input = &input, .topology = topology,
                         .raster = &rs, .depth = &ds, .blend = k.has_rt ? &blend : nullptr,
                         .color = k.has_rt ? Vk(DXGI_FORMAT(k.rtfmt)) : VK_FORMAT_UNDEFINED,
                         .depth_format = k.has_ds ? kDepthVk : VK_FORMAT_UNDEFINED,
@@ -2864,6 +3070,8 @@ bool VulkanBackend::UploadConstants(const State& s, const DrawShaders& sh, const
     bool reads_target = stages.rt[0] || stages.rt[1] || stages.rt[2] || stages.rt[3];
     float rt_shift = reads_target ? RenderTargetShift(s, sh, TargetScale()) : 0.0f;
     FillTextureConstants(s, stages, rt_shift, c);
+    for (int i = 0; i < int(kStages); i++)
+        if (stages.info[i].flags2 & kTexBorder) Color(s.tss[size_t(i)][kTssBorderColor], c.spread[i]);
     if (sh.fixed_transform) {
         FillTransformConstants(s, size, c);
         FillLightConstants(s, sh.fk, c);
@@ -2879,13 +3087,44 @@ bool VulkanBackend::UploadConstants(const State& s, const DrawShaders& sh, const
     return true;
 }
 
-// the console's built in border colours where one matches, else one of its own while the device has room
-VkBorderColor BorderColor(const float c[4], bool custom) {
+bool BuiltInBorder(const float c[4], VkBorderColor& out) {
     bool black = c[0] == 0 && c[1] == 0 && c[2] == 0;
     bool white = c[0] == 1 && c[1] == 1 && c[2] == 1;
-    if (black && c[3] == 0) return VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK;
-    if (black && c[3] == 1) return VK_BORDER_COLOR_FLOAT_OPAQUE_BLACK;
-    if (white && c[3] == 1) return VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE;
+    if (black && c[3] == 0) out = VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK;
+    else if (black && c[3] == 1) out = VK_BORDER_COLOR_FLOAT_OPAQUE_BLACK;
+    else if (white && c[3] == 1) out = VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE;
+    else return false;
+    return true;
+}
+
+// without the custom border colour extension (MoltenVK: Metal has only the built in three) a plain 2D stage with any other
+// colour gets it from the pixel shader; shadow maps, cubes, volumes and wide taps still round theirs. Rounded, the grey
+// around Crimson Skies' ceiling fan light, which leaves the floor as it is, turned white and lit a square around the blades
+void MarkShaderBorders(const State& s, DrawTextures& stages) {
+    for (int i = 0; i < int(kStages); i++) {
+        TexInfo& info = stages.info[i];
+        const auto& t = s.tss[size_t(i)];
+        bool u = t[kTssAddressU] == kTaddressBorder, v = t[kTssAddressV] == kTaddressBorder;
+        if (!(u || v) || info.kind != kTex2D || info.shadow || (info.flags & kTexWide)) continue;
+        float c[4];
+        Color(t[kTssBorderColor], c);
+        VkBorderColor built_in;
+        if (BuiltInBorder(c, built_in)) continue;
+        // the sampler picks its filter after the LOD clamp (StageSampler): from a base level above 0 it always takes min, held
+        // at level 0 without mips always mag
+        bool min_point = t[kTssMinFilter] < kTexfLinear, mag_point = t[kTssMagFilter] < kTexfLinear;
+        if (t[kTssMaxMipLevel]) mag_point = min_point;
+        else if (!t[kTssMipFilter]) min_point = mag_point;
+        info.flags2 |= uint8_t((u ? kTexBorderU : 0) | (v ? kTexBorderV : 0) | (min_point ? kTexBorderMinPoint : 0) |
+                               (mag_point ? kTexBorderMagPoint : 0) |
+                               (t[kTssMipFilter] == kTexfLinear ? kTexBorderMipLinear : 0));
+    }
+}
+
+// the console's built in border colours where one matches, else one of its own while the device has room
+VkBorderColor BorderColor(const float c[4], bool custom) {
+    VkBorderColor built_in;
+    if (BuiltInBorder(c, built_in)) return built_in;
     if (custom) return VK_BORDER_COLOR_FLOAT_CUSTOM_EXT;
     if (c[3] < 0.5f) return VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK;
     return c[0] + c[1] + c[2] < 1.5f ? VK_BORDER_COLOR_FLOAT_OPAQUE_BLACK : VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE;
@@ -2939,7 +3178,9 @@ SamplerDesc StageSampler(const State& s, int i, const DrawTextures& stages, bool
     sd.mag = lin(mag) ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
     sd.mip = mip == kTexfLinear ? VK_SAMPLER_MIPMAP_MODE_LINEAR : VK_SAMPLER_MIPMAP_MODE_NEAREST;
     // OFF is off; the setting applies only where the title filters across mip levels and the texture has them
-    bool forced = aniso && lin(min) && mip && stages.levels[i] > 1 && !stages.info[i].shadow;
+    // (not under a shader's border: bordertap() weighs a bilinear or trilinear tap, not a spread of them)
+    bool forced = aniso && lin(min) && mip && stages.levels[i] > 1 && !stages.info[i].shadow &&
+                  !(stages.info[i].flags2 & kTexBorder);
     uint32_t an = forced ? aniso : 1;
     sd.aniso = std::min<uint32_t>(an, 16);
     // Direct3D's anisotropic filter is linear at every step
@@ -2958,7 +3199,7 @@ SamplerDesc StageSampler(const State& s, int i, const DrawTextures& stages, bool
     sd.max_lod = mip ? VK_LOD_CLAMP_NONE : sd.min_lod;
     bool border = sd.u == VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER || sd.v == VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER ||
                   sd.w == VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER;
-    if (border) Color(t[kTssBorderColor], sd.border);
+    if (border && !(stages.info[i].flags2 & kTexBorder)) Color(t[kTssBorderColor], sd.border);
     if (stages.info[i].shadow) {
         // the console tests texel OP r, Vulkan tests r OP texel; both reversed (g_reversed_depth) keep the OP
         bool filtered = (lin(min) || lin(mag)) && depth_linear;
@@ -3038,6 +3279,17 @@ void VulkanBackend::DrawGeometry(const Assembled& a) {
         strides[i] = b.stride;
     }
     if (a.buffer_count) vkCmdBindVertexBuffers2(Cmd(), 0, a.buffer_count, bufs, offsets, nullptr, strides);
+    if (kPointQuads && a.topology == gpu::Topology::Points) {
+        // an instance per point, its four corners made from the vertex number (PointQuadHlsl)
+        vkCmdSetPrimitiveTopology(Cmd(), VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP);
+        if (!a.index_count) vkCmdDraw(Cmd(), 4, a.draw_count, 0, 0);
+        for (uint32_t i = 0; i < a.index_count; i++) {
+            uint32_t index = a.index16 ? static_cast<const uint16_t*>(a.index_src)[i]
+                                       : static_cast<const uint32_t*>(a.index_src)[i];
+            vkCmdDraw(Cmd(), 4, 1, 0, uint32_t(int32_t(index) + a.base_vertex));
+        }
+        return;
+    }
     vkCmdSetPrimitiveTopology(Cmd(), Topology(a));
     if (!a.index_count) {
         vkCmdDraw(Cmd(), a.draw_count, 1, 0, 0);
@@ -3098,11 +3350,13 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
     DrawShaders sh = ClassifyShaders(s, a, count);
     if (sh.prog) EnsureProgramHash(s);
     sh.vkey = VertexKey(s, a, sh);
+    if (kPointQuads && a.topology == gpu::Topology::Points) sh.vkey ^= kPointQuadSalt;
     EnsureVertexShader(s, a, sh);
 
     // stage textures, then the pixel shader made for them
     DrawTextures stages;
     if (!BindStageTexturesAndTargets(s, stages)) return skip("no target");
+    if (!custom_border_) MarkShaderBorders(s, stages);
     PixelKey pk = MakePixelKey(s, stages.info);
     pk.quad = sh.quad;
     sh.pkey = Hash(&pk, sizeof(pk));
@@ -3442,7 +3696,37 @@ void VulkanBackend::CapCounts() {
     CapPassed(cap_.file, draws);
 }
 
+#ifdef __ANDROID__
+// Android destroys the window's surface when the app leaves the screen and gives a new one on return: the surface and its
+// swap chain are made again, or the picture stays black
+bool VulkanBackend::RenewSurface() {
+    if (!linuxwin::HasNativeWindow()) return false;
+    const uint32_t foreground = linuxwin::ForegroundCount();
+    if (surface_ && !surface_lost_ && foreground == foreground_) return true;
+    vkDeviceWaitIdle(device_);
+    DestroySwapImages();
+    if (swapchain_) vkDestroySwapchainKHR(device_, swapchain_, nullptr);
+    swapchain_ = VK_NULL_HANDLE;
+    if (surface_) vkDestroySurfaceKHR(instance_, surface_, nullptr);
+    surface_ = VK_NULL_HANDLE;
+    if (!CreateSurface(HWND{})) return false;
+    VkBool32 present = VK_FALSE;
+    vkGetPhysicalDeviceSurfaceSupportKHR(physical_, family_, surface_, &present);
+    if (!present) return false;
+    surface_lost_ = false;
+    foreground_ = foreground;
+    LOGR("vulkan: the window's surface made again");
+    return true;
+}
+#endif
+
 void VulkanBackend::ResizeSwap() {
+#ifdef __ANDROID__
+    if (!RenewSurface()) {
+        minimized_ = true;  // nothing is shown, the game runs on
+        return;
+    }
+#endif
     RECT rc;
     ClientRect(static_cast<HWND>(app::Window()), rc);
     uint32_t w = uint32_t(std::max<LONG>(rc.right - rc.left, 0));
@@ -3459,7 +3743,14 @@ void VulkanBackend::ResizeSwap() {
 bool VulkanBackend::CreateSwapChain(uint32_t w, uint32_t h, bool vsync, bool hdr) {
     vkDeviceWaitIdle(device_);
     VkSurfaceCapabilitiesKHR caps;
+#ifdef __ANDROID__
+    if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical_, surface_, &caps) != VK_SUCCESS) {
+        surface_lost_ = true;
+        return false;
+    }
+#else
     vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical_, surface_, &caps);
+#endif
     VkExtent2D extent = caps.currentExtent;
     if (extent.width == UINT32_MAX) {
         extent.width = std::clamp(w, caps.minImageExtent.width, caps.maxImageExtent.width);
@@ -3479,11 +3770,17 @@ bool VulkanBackend::CreateSwapChain(uint32_t w, uint32_t h, bool vsync, bool hdr
     };
     VkFormat hdr_format = Vk(kHdr10Format);
     bool hdr10 = hdr && colorspace_ext_ && has(hdr_format, VK_COLOR_SPACE_HDR10_ST2084_EXT);
-    if (!hdr10 && !has(kSwapFormat, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR)) {
-        LOGE("vulkan: the window can't show BGRA");
+#ifdef _WIN32
+    const VkFormat sdr = kSwapFormat;  // the overlay's pipeline is made for this one
+#else
+    // BGRA on PCs; Android windows offer only RGBA (the shaders write colours by name, so either order will do)
+    const VkFormat sdr = has(kSwapFormat, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) ? kSwapFormat : VK_FORMAT_R8G8B8A8_UNORM;
+#endif
+    if (!hdr10 && !has(sdr, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR)) {
+        LOGE("vulkan: the window can't show BGRA or RGBA");
         return false;
     }
-    VkFormat format = hdr10 ? hdr_format : kSwapFormat;
+    VkFormat format = hdr10 ? hdr_format : sdr;
     // on screen, queued, drawing and recording: GPU bound, Acquire never waits for a vblank flip
     uint32_t images = std::max(caps.minImageCount + 1, 4u);
     if (caps.maxImageCount) images = std::min(images, caps.maxImageCount);
@@ -3501,6 +3798,12 @@ bool VulkanBackend::CreateSwapChain(uint32_t w, uint32_t h, bool vsync, bool hdr
     ci.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     ci.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
     ci.preTransform = caps.currentTransform;
+#ifdef __ANDROID__
+    // the compositor turns the picture to the screen: the renderer does not pre-rotate
+    if (caps.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR) {
+        ci.preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+    }
+#endif
     ci.compositeAlpha = composite;
     ci.presentMode = PresentMode(vsync);
     ci.clipped = VK_TRUE;
@@ -3558,7 +3861,10 @@ VkPresentModeKHR VulkanBackend::PresentMode(bool vsync) {
 }
 
 void VulkanBackend::DestroySwapImages() {
-    for (Image& i : swap_images_) vkDestroyImageView(device_, i.view, nullptr);
+    for (Image& i : swap_images_) {
+        ForgetFramebuffers(i.view);
+        vkDestroyImageView(device_, i.view, nullptr);
+    }
     swap_images_.clear();
     for (VkSemaphore s : rendered_) vkDestroySemaphore(device_, s, nullptr);
     rendered_.clear();
@@ -3586,9 +3892,20 @@ void VulkanBackend::UploadGammaRamp() {
 }
 
 // false when the swap chain is out of date: made again at the next present, this frame not shown
+static bool StaleSwapChain(VkResult r) {
+#ifdef __ANDROID__
+    return r == VK_ERROR_OUT_OF_DATE_KHR;  // suboptimal only says the picture is not pre-rotated
+#else
+    return r == VK_SUBOPTIMAL_KHR || r == VK_ERROR_OUT_OF_DATE_KHR;
+#endif
+}
+
 bool VulkanBackend::Acquire(VkSemaphore acquired, uint32_t& index) {
     VkResult r = vkAcquireNextImageKHR(device_, swapchain_, UINT64_MAX, acquired, VK_NULL_HANDLE, &index);
-    if (r == VK_SUBOPTIMAL_KHR || r == VK_ERROR_OUT_OF_DATE_KHR) swap_stale_ = true;
+    if (StaleSwapChain(r)) swap_stale_ = true;
+#ifdef __ANDROID__
+    if (r == VK_ERROR_SURFACE_LOST_KHR) surface_lost_ = true;
+#endif
     if (r == VK_ERROR_DEVICE_LOST) lost_ = true;
     return r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR;
 }
@@ -3749,7 +4066,10 @@ void VulkanBackend::PresentImage(uint32_t index) {
     pi.pSwapchains = &swapchain_;
     pi.pImageIndices = &index;
     VkResult r = vkQueuePresentKHR(queue_, &pi);
-    if (r == VK_SUBOPTIMAL_KHR || r == VK_ERROR_OUT_OF_DATE_KHR) swap_stale_ = true;
+    if (StaleSwapChain(r)) swap_stale_ = true;
+#ifdef __ANDROID__
+    if (r == VK_ERROR_SURFACE_LOST_KHR) surface_lost_ = true;
+#endif
     if (r == VK_ERROR_DEVICE_LOST) lost_ = true;
 #ifndef _WIN32
     present_ok_ = r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR;
@@ -4127,11 +4447,11 @@ bool VulkanSupported() {
     static const bool supported = [] {
         if (g_started > 0) return true;
         uint32_t version = 0;
-        if (!LoadVulkan() || vkEnumerateInstanceVersion(&version) != VK_SUCCESS || version < VK_API_VERSION_1_3) {
+        if (!LoadVulkan() || vkEnumerateInstanceVersion(&version) != VK_SUCCESS || version < VK_API_VERSION_1_1) {
             return false;
         }
         VkApplicationInfo ai{VK_STRUCTURE_TYPE_APPLICATION_INFO};
-        ai.apiVersion = VK_API_VERSION_1_3;
+        ai.apiVersion = version < VK_API_VERSION_1_3 || ForceCompat() ? VK_API_VERSION_1_1 : VK_API_VERSION_1_3;
         VkInstanceCreateInfo ci{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
         ci.pApplicationInfo = &ai;
         VkInstance instance = VK_NULL_HANDLE;
@@ -4145,7 +4465,7 @@ bool VulkanSupported() {
         for (VkPhysicalDevice pd : devices) {
             VkPhysicalDeviceProperties p;
             vkGetPhysicalDeviceProperties(pd, &p);
-            any |= Usable(pd, p);
+            any |= Usable(pd, p, ai.apiVersion);
         }
         vkDestroyInstance(instance, nullptr);
         LOGR("Vulkan: %s", any ? "supported" : "no device has what the renderer needs");

@@ -25,6 +25,17 @@ $dist = Join-Path $root "dist"
 $stage = Join-Path $dist $name
 $zip = Join-Path $dist "$name.zip"
 
+# third-party licence texts: licenses\MANIFEST.tsv names them; checked before anything is built or removed
+$licSrc = Join-Path $root "licenses"
+$rows = @(Get-Content (Join-Path $licSrc "MANIFEST.tsv") | Where-Object { $_ -and -not $_.StartsWith('#') } |
+    ForEach-Object { , ($_ -split "`t") })
+$listed = @($rows | ForEach-Object { $_[1] }) + "MANIFEST.tsv"
+$unlisted = @(Get-ChildItem $licSrc -File | Where-Object { $_.Name -notin $listed })
+if ($unlisted) { throw "licenses\ files not in MANIFEST.tsv: $($unlisted.Name -join ', ')" }
+$winTexts = @($rows | Where-Object { $_[0].Contains('w') } | ForEach-Object { $_[1] })
+$missing = @($winTexts | Where-Object { -not (Test-Path (Join-Path $licSrc $_)) })
+if ($missing) { throw "licence texts missing from licenses\: $($missing -join ', ')" }
+
 if (-not $NoBuild) {
     $env:CI = "1"  # build.bat: no prompts
     cmd /c "`"$(Join-Path $root 'build.bat')`""
@@ -67,7 +78,7 @@ Set-Content -Path (Join-Path $stage "assets\PUT YOUR GAME HERE.txt") -Encoding a
     "Optional: put your own Crimson Skies: High Road to Revenge (Xbox, USA) disc image (.iso) or the extracted disc",
     "files (default.xbe beside its folders) here. Or pick your game in the launcher's Game row instead. See README.txt.")
 
-# licenses: this project, the SDK, its libraries, LLVM (Clang, LLD) and the notices
+# licenses: this project, the SDK and the notices, then every third-party text MANIFEST.tsv lists for Windows
 $lic = Join-Path $stage "licenses"
 New-Item -ItemType Directory -Force $lic | Out-Null
 Copy-Item (Join-Path $root "LICENSE") (Join-Path $lic "crimson-skies-recomp.txt")
@@ -75,13 +86,18 @@ Copy-Item (Join-Path $root "THIRD_PARTY_NOTICES.md") $lic
 Copy-Item (Join-Path $root "sdk\runtime\third_party\openxr\LICENSE") (Join-Path $lic "openxr.txt")
 Copy-Item (Join-Path $root "sdk\LICENSE") (Join-Path $lic "xboxxberecomp.txt")
 Copy-Item (Join-Path $root "sdk\THIRD_PARTY.txt") (Join-Path $lic "xboxxberecomp-third-party.txt")
-Copy-Item (Join-Path $compiler "LLVM-LICENSE.txt") (Join-Path $lic "llvm.txt")
+foreach ($f in $winTexts) { Copy-Item (Join-Path $licSrc $f) $lic }
+# the texts are tied to versions: stop when what the build used differs from the committed copy
+function Get-Text($path) { (Get-Content -Raw -LiteralPath $path).Replace("`r`n", "`n").TrimEnd() }
 $deps = Join-Path $bin "_deps"
-foreach ($d in @(@("zydis-src", "zydis.txt"), @("tomlplusplus-src", "tomlplusplus.txt"), @("imgui-src", "dear-imgui.txt"),
-                 @("sdl3-src", "sdl3.txt"))) {
-    $f = Get-ChildItem (Join-Path $deps $d[0]) -File | Where-Object { $_.Name -match '^(LICEN[SC]E|COPYING)' } | Select-Object -First 1
-    if ($f) { Copy-Item $f.FullName (Join-Path $lic $d[1]) }
+foreach ($d in @(@("zydis-src\LICENSE", "zydis.txt"), @("zydis-src\dependencies\zycore\LICENSE", "zycore.txt"),
+                 @("tomlplusplus-src\LICENSE", "tomlplusplus.txt"), @("imgui-src\LICENSE.txt", "dear-imgui.txt"),
+                 @("sdl3-src\LICENSE.txt", "sdl3.txt"), @("..\compiler\LLVM-LICENSE.txt", "llvm.txt"))) {
+    if ((Get-Text (Join-Path $deps $d[0])) -cne (Get-Text (Join-Path $licSrc $d[1]))) {
+        throw "licenses\$($d[1]) differs from the build's $($d[0]): update licenses\ and MANIFEST.tsv" }
 }
+$clang = (& (Join-Path $compiler "clang.exe") --version | Select-Object -First 1)
+if ($clang -notmatch 'version 23\.1\.6\b') { throw "compiler is '$clang', licenses\ covers LLVM 23.1.6: update the texts and this check" }
 
 # guard: nothing from the game, no generated code, no player files
 $bad = Get-ChildItem $stage -Recurse -File | Where-Object {

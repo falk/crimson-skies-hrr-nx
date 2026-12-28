@@ -3,6 +3,7 @@
 #pragma once
 #include <atomic>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace linuxwin {
@@ -11,6 +12,11 @@ namespace linuxwin {
 inline std::atomic<bool> g_use_vulkan{false};
 // the window was closed, or a quit was asked for
 inline std::atomic<bool> g_quit{false};
+
+#ifdef __APPLE__
+// the Vulkan library SDL and the renderer both load: XBE_VULKAN_LIB, else MoltenVK beside the executable
+std::string VulkanLibrary();
+#endif
 
 // main thread: SDL's video system and a Vulkan capable window; false with the reason logged
 bool Open(uint32_t width, uint32_t height, const char* title);
@@ -24,5 +30,11 @@ void ClientSize(uint32_t& width, uint32_t& height);
 std::vector<const char*> InstanceExtensions();
 // any thread: a surface of the window on the instance (a VkInstance), as a VkSurfaceKHR handle
 bool CreateSurface(void* instance, uint64_t& surface);
+#ifdef __ANDROID__
+// any thread: whether the phone's window exists to draw on (it goes while the app is off the screen), and how often the
+// app has come back to the screen since it started
+bool HasNativeWindow();
+uint32_t ForegroundCount();
+#endif
 
 }  // namespace linuxwin

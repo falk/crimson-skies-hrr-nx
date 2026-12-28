@@ -21,8 +21,16 @@ First run
      launcher finds them there by itself.)
      Own the game in the Xbox app on Windows (Xbox Backward Compatibility)? Use the launcher's "Xbox Store version"
      row instead: it finds the install and converts it once into assets\CrimsonSkies.iso (4.4 GB, a few minutes). It
-     reads the install only; nothing is changed there. Command line: CrimsonSkies.exe --import-store
+     reads the install only; nothing is changed there. US and Australian Store copies work. Command line: CrimsonSkies.exe --import-store
+     Have your own copy of the planes, maps and modes once offered on Xbox Live? The launcher's "Downloadable content"
+     page imports them from a .zip or folder. The maps are then in Split Screen and System Link, the planes and modes
+     in System Link. Command line: CrimsonSkies.exe --import-dlc="D:\path\to\your dlc.zip"
+     "Planes in the campaign (mod)" on the same page is a mod, not part of the original content: the four planes in
+     the campaign's hangar, with upgrades, upgraded stats and prices of its own. Off unless you switch it on.
   3. Pick your settings, then START GAME.
+     Bringing a save (experimental): the "Import a save" row copies a save from the Xbox Store version on this PC,
+     or from a save folder you pick (xemu, or copied off an Xbox). The original is not changed. It is imported when
+     the game starts, and your player is then in Select a Player.
   4. The very first start translates the game's code for your PC, behind a progress window. It takes a few
      minutes (about 1 on an 8-core CPU), and only happens once (if you close it, the next start carries on).
      After that the game starts in a few seconds.
@@ -200,6 +208,7 @@ Command-line options
   --no-launcher   start the game directly this once
   --launcher      show the launcher even when it is turned off
   --no-update-check  no update check this time
+  --import-save [folder]  import a save (see "Bringing a save" above)
   --ai-movies     make the AI cutscenes (see above), then exit
   --ai-textures   make the AI textures (see above), then exit
 

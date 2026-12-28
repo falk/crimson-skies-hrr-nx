@@ -45,6 +45,7 @@ std::mutex g_links_lock;
 std::map<std::string, std::string> g_links;    // upper case "\??\D:" -> "\Device\CdRom0"
 std::map<std::string, fs::path> g_devices;     // upper case device -> host directory
 constexpr char kCdRom[] = "\\DEVICE\\CDROM0";
+std::map<std::string, fs::path> g_overlay;  // upper case path on the disc -> the host file read in its place
 
 std::string Upper(std::string s) {
     for (char& c : s) c = char(std::toupper(uint8_t(c)));
@@ -268,6 +269,7 @@ struct File : Object {
     bool delete_on_close = false;
     bool writable = false;  // fp open for writing
     bool cdrom = false;     // a file of the disc's folder: read only, as the disc is
+    bool overlay = false;  // a host file in place of the disc's, read only
     std::mutex io;  // threads sharing a handle: seek and transfer stay together
     std::shared_ptr<Stream> stream;  // fp is this shared read only stream's (it closes the file)
     std::vector<uint8_t> gather;     // writes not on the host yet, from gather_at; under Io()
@@ -541,16 +543,58 @@ namespace {
 
 struct Target {
     std::string host;                    // empty on the disc image or unmapped
+    bool overlay = false;                // host stands in for the disc's file
     bool disc = false;                   // on the mounted disc image
     const Disc::Entry* entry = nullptr;  // there: the file or folder, null when missing
     bool cdrom = false;                  // in the folder that holds the disc's files: read only, as the disc is
 };
 
-Target Resolve(const std::string& xbox_path, uint32_t root_handle) {
-    std::string p = Normalize(xbox_path);
-    if (root_handle) {
-        if (auto f = FileFromHandle(root_handle)) p = Normalize(f->xbox + "\\" + p);
+std::vector<std::string> Parts(const std::string& path) {
+    std::vector<std::string> parts;
+    size_t s = 0;
+    while (s < path.size()) {
+        size_t e = path.find('\\', s);
+        if (e == std::string::npos) e = path.size();
+        if (e > s) parts.push_back(path.substr(s, e - s));
+        s = e + 1;
     }
+    return parts;
+}
+
+// a path on the disc as g_overlay has it: upper case, from the root, no . or ..
+std::string OverlayKey(const std::vector<std::string>& parts) {
+    std::vector<std::string> names;
+    for (auto& part : parts) {
+        if (part == ".") continue;
+        if (part != "..") names.push_back(Upper(part));
+        else if (!names.empty()) names.pop_back();
+    }
+    std::string path;
+    for (auto& name : names) path += (path.empty() ? "" : "\\") + name;
+    return path;
+}
+
+// the host file that stands in for one on the disc; g_links_lock held
+const fs::path* Overlay(const std::vector<std::string>& parts) {
+    if (g_overlay.empty()) return nullptr;
+    auto it = g_overlay.find(OverlayKey(parts));
+    return it == g_overlay.end() ? nullptr : &it->second;
+}
+
+bool HasOverlays() {
+    std::lock_guard<std::mutex> lock(g_links_lock);
+    return !g_overlay.empty();
+}
+
+// the path with the folder of the root handle in front of it, if it was given one
+std::string FullName(const std::string& xbox_path, uint32_t root_handle) {
+    if (root_handle)
+        if (auto f = FileFromHandle(root_handle)) return Normalize(f->xbox + "\\" + xbox_path);
+    return Normalize(xbox_path);
+}
+
+Target Resolve(const std::string& xbox_path, uint32_t root_handle) {
+    std::string p = FullName(xbox_path, root_handle);
     if (p.size() >= 2 && p[1] == ':') p = "\\??\\" + p;
     std::lock_guard<std::mutex> lock(g_links_lock);
     for (int depth = 0; depth < 8; depth++) {
@@ -571,20 +615,14 @@ Target Resolve(const std::string& xbox_path, uint32_t root_handle) {
         if (up.compare(0, e.first.size(), e.first) == 0 && (up.size() == e.first.size() || up[e.first.size()] == '\\'))
             if (!best || e.first.size() > best->first.size()) best = &e;
     if (!best) return {};
-    std::vector<std::string> parts;
-    std::string rest = p.substr(best->first.size());
-    size_t s = 0;
-    while (s < rest.size()) {
-        size_t e = rest.find('\\', s);
-        if (e == std::string::npos) e = rest.size();
-        if (e > s) parts.push_back(rest.substr(s, e - s));
-        s = e + 1;
-    }
+    const std::vector<std::string> parts = Parts(p.substr(best->first.size()));
     // no Xbox name holds ':', and fs::path would take "D:" as a host drive
     for (auto& part : parts)
         if (part.find(':') != std::string::npos) return {};
-    if (best->first == kCdRom)
-        if (const Disc* disc = MountedDisc()) return {{}, true, disc->Find(parts)};
+    if (best->first == kCdRom) {
+        if (const fs::path* over = Overlay(parts)) return {over->string(), true};
+        if (const Disc* disc = MountedDisc()) return {{}, false, true, disc->Find(parts)};
+    }
     Target t{MatchCase(best->second, parts).string()};
     t.cdrom = best->first == kCdRom;
     return t;
@@ -643,6 +681,13 @@ uint32_t OpenOnDisc(const Disc::Entry* e, const std::string& name, uint32_t hand
 
 std::string ResolvePath(const std::string& xbox_path, uint32_t root_handle) { return Resolve(xbox_path, root_handle).host; }
 
+void OverlayFile(const std::string& path, const std::string& host) {
+    std::lock_guard<std::mutex> lock(g_links_lock);
+    const std::string key = OverlayKey(Parts(Normalize(path)));
+    if (host.empty()) g_overlay.erase(key);
+    else g_overlay[key] = host;
+}
+
 bool ReadGameFile(const std::string& xbox_path, std::vector<uint8_t>& out) {
     Target t = Resolve(xbox_path, 0);
     if (t.disc) {
@@ -676,9 +721,20 @@ KERNEL_EXPORT(190, NtCreateFile, 9) {
     if (g_redirect_file && !changes)
         if (const char* other = g_redirect_file(name.c_str())) name = other;
     Target t = Resolve(name, root);
-    if (t.disc) return OpenOnDisc(t.entry, name, handle_out, iosb, disposition, options);
+    if (t.disc) return OpenOnDisc(t.entry, FullName(name, root), handle_out, iosb, disposition, options);
+    std::error_code ec;
+    if (t.overlay) {  // a file, and read only as the disc: not created, replaced or opened as a folder
+        uint32_t status = disposition != 1 && disposition != 3 ? kAccessDenied
+                          : !fs::is_regular_file(t.host, ec)   ? kObjectNameNotFound
+                          : options & 1                        ? kNotADirectory
+                                                               : kSuccess;
+        if (status != kSuccess) {
+            IoStatus(iosb, status, 0);
+            return status;
+        }
+    }
     // the disc's folder is the disc: nothing is created, cut or removed there (opened for writing, it reads)
-    if (t.cdrom && ((disposition != 1 && disposition != 3) || (options & 0x1000) ||
+    if (!t.overlay && t.cdrom && ((disposition != 1 && disposition != 3) || (options & 0x1000) ||
                     (disposition == 3 && HostKind(t.host) == Kind::None))) {
         LOG_FIRST(16, "NtCreateFile: %s is on the disc, not written", name.c_str());
         IoStatus(iosb, kAccessDenied, 0);
@@ -691,7 +747,6 @@ KERNEL_EXPORT(190, NtCreateFile, 9) {
         IoStatus(iosb, status, 0);
         return status;
     }
-    std::error_code ec;
     Kind kind = HostKind(host);
     bool exists = kind != Kind::None;
     bool is_dir = kind == Kind::Dir;
@@ -716,7 +771,7 @@ KERNEL_EXPORT(190, NtCreateFile, 9) {
         }
         auto f = std::make_shared<File>();
         f->host = host;
-        f->xbox = Normalize(name);
+        f->xbox = FullName(name, root);
         f->dir = true;
         W32(handle_out, NewHandle(f));
         IoStatus(iosb, kSuccess, info);
@@ -735,7 +790,7 @@ KERNEL_EXPORT(190, NtCreateFile, 9) {
                 IoStatus(iosb, kObjectNameNotFound, 5);
                 return kObjectNameNotFound;
             }
-            mode = open_mode;
+            mode = t.overlay ? "rb" : open_mode;
             break;
         case 2:  // create
             if (exists) {
@@ -746,7 +801,7 @@ KERNEL_EXPORT(190, NtCreateFile, 9) {
             info = 2;
             break;
         case 3:  // open if
-            mode = exists ? open_mode : "w+b";
+            mode = t.overlay ? "rb" : exists ? open_mode : "w+b";
             info = exists ? 1 : 2;
             break;
         case 4:  // overwrite
@@ -787,7 +842,7 @@ KERNEL_EXPORT(190, NtCreateFile, 9) {
     }
     auto f = std::make_shared<File>();
     f->host = host;
-    f->xbox = Normalize(name);
+    f->xbox = FullName(name, root);
     f->fp = fp;
     f->stream = stream;
     f->writable = std::string(mode) != "rb";
@@ -799,7 +854,8 @@ KERNEL_EXPORT(190, NtCreateFile, 9) {
         }
     }
     f->cdrom = t.cdrom;
-    f->delete_on_close = options & 0x1000;  // FILE_DELETE_ON_CLOSE
+    f->overlay = t.overlay;
+    f->delete_on_close = !t.overlay && (options & 0x1000);  // FILE_DELETE_ON_CLOSE
     W32(handle_out, NewHandle(f));
     IoStatus(iosb, kSuccess, info);
     LOG_FIRST(400, "open %s (%s)", name.c_str(), mode);
@@ -813,7 +869,7 @@ KERNEL_EXPORT(202, NtOpenFile, 6) {
     uint32_t root;
     std::string name = ObjectName(attrs, &root);
     Target t = Resolve(name, root);
-    if (t.disc) return OpenOnDisc(t.entry, name, handle_out, iosb, 1, options);
+    if (t.disc) return OpenOnDisc(t.entry, FullName(name, root), handle_out, iosb, 1, options);
     const std::string& host = t.host;
     Kind kind = host.empty() ? Kind::None : HostKind(host);
     if (kind == Kind::None) {
@@ -821,13 +877,18 @@ KERNEL_EXPORT(202, NtOpenFile, 6) {
         IoStatus(iosb, kObjectNameNotFound, 5);
         return host.empty() ? Unmapped(name) : kObjectNameNotFound;
     }
+    if (t.overlay && (options & 1)) {
+        IoStatus(iosb, kNotADirectory, 0);
+        return kNotADirectory;
+    }
     auto f = std::make_shared<File>();
     f->host = host;
-    f->xbox = Normalize(name);
+    f->xbox = FullName(name, root);
     f->dir = kind == Kind::Dir;
     f->cdrom = t.cdrom;
+    f->overlay = t.overlay;
     if (!f->dir) {
-        f->writable = (access & kWriteAccess) && !t.cdrom;
+        f->writable = (access & kWriteAccess) && !t.cdrom && !t.overlay;
         if (f->writable) f->fp = OpenHost(host, "r+b");
         if (!f->fp) {
             f->writable = false;
@@ -835,7 +896,6 @@ KERNEL_EXPORT(202, NtOpenFile, 6) {
         }
         if (!f->fp) return kAccessDenied;
     }
-    (void)options;
     W32(handle_out, NewHandle(f));
     IoStatus(iosb, kSuccess, 1);
     LOG_FIRST(400, "open %s%s", name.c_str(), f->dir ? " (folder)" : "");
@@ -1034,7 +1094,7 @@ KERNEL_EXPORT(226, NtSetInformationFile, 5) {
     uint32_t h = a[0], iosb = a[1], in = a[2], cls = a[4];
     auto f = FileFromHandle(h);
     if (!f) return kInvalidHandle;
-    if ((f->entry || f->cdrom) && cls != 14 && cls != 4) return kAccessDenied;
+    if ((f->entry || f->cdrom || f->overlay) && cls != 14 && cls != 4) return kAccessDenied;
     std::error_code ec;
     switch (cls) {
         case 14:  // position
@@ -1073,7 +1133,7 @@ KERNEL_EXPORT(226, NtSetInformationFile, 5) {
             uint32_t root = R32(in + 4);
             std::string target = ReadAnsiString(in + 8);
             Target to = Resolve(target, root);
-            if (to.cdrom || to.disc) return kAccessDenied;
+            if (to.cdrom || to.disc || to.overlay) return kAccessDenied;
             std::string host = to.host;
             if (host.empty()) return kObjectPathNotFound;
             if (f->fp) {
@@ -1204,7 +1264,10 @@ KERNEL_EXPORT(207, NtQueryDirectoryFile, 10) {
     if (len < need) return kBufferTooSmall;
     std::memset(HostPtr(out), 0, need);
     // times, sizes and attributes sit at the same place
-    if (f->entry) FillNetworkInfo(out + 8, *f->disc_entries[i]);
+    Target own;
+    if (HasOverlays()) own = Resolve(f->xbox + "\\" + fname, 0);
+    if (own.overlay) FillNetworkInfo(out + 8, own.host);
+    else if (f->entry) FillNetworkInfo(out + 8, *f->disc_entries[i]);
     else FillNetworkInfo(out + 8, f->entries[i].path());
     // FILE_DIRECTORY_INFORMATION has EndOfFile before AllocationSize, the reverse of the network info
     W32(out + 0x38, R32(out + 8 + 0x30));
@@ -1232,7 +1295,7 @@ KERNEL_EXPORT(210, NtQueryFullAttributesFile, 2) {
 
 KERNEL_EXPORT(195, NtDeleteFile, 1) {
     Target t = Resolve(ReadAnsiString(R32(a[0] + 4)), R32(a[0]));
-    if (t.cdrom || t.disc) return kAccessDenied;
+    if (t.cdrom || t.disc || t.overlay) return kAccessDenied;
     const std::string& host = t.host;
     std::error_code ec;
     if (host.empty() || !fs::remove(host, ec)) return kObjectNameNotFound;

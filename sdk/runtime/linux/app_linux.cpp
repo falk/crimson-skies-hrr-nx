@@ -4,6 +4,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <mutex>
@@ -28,7 +29,7 @@ Settings& Get() {
     static Settings s;
     return s;
 }
-// of settings.toml, Linux honours render_percent so far
+// of settings.toml, Linux honours render_percent and the game's on/off options so far
 void Load() {
     const std::filesystem::path file = linuxpaths::ConfigDir() / "settings.toml";
     std::error_code ec;
@@ -37,6 +38,8 @@ void Load() {
         const toml::table t = toml::parse_file(file.string());
         if (auto v = t["render_percent"].value<int64_t>())
             Get().render_percent = uint32_t(std::clamp<int64_t>(*v, 20, 300));
+        for (const Option& o : kGame.options)
+            if (o.flag) *o.flag = t[o.key].value_or(*o.flag);
     } catch (const toml::parse_error& e) {
         LOGE("settings: %s not read: %s", file.string().c_str(), std::string(e.description()).c_str());
     }
@@ -50,6 +53,20 @@ Mode Output() { return Desktop(); }
 Mode CachedOutput() { return Desktop(); }
 std::vector<Monitor> Monitors() { return {{"headless", 1, Desktop(), true}}; }
 void* FindMonitor(const std::string&) { return nullptr; }
+#ifdef __ANDROID__
+float RenderScale(uint32_t guest_height) {
+    // Drawn at the screen's height times render_percent (the game's 480 lines stretched over a phone are soft). The
+    // last size seen stays: a window without one must not drop every render target.
+    static std::atomic<uint32_t> screen{0};
+    uint32_t w = 0, h = 0;
+    linuxwin::ClientSize(w, h);
+    if (w && h) screen = std::min(w, h);  // the short side: the game is played sideways
+    // at most 200% on a phone: more is GPU memory for nothing visible
+    const uint32_t percent = std::min(Get().render_percent, 200u);
+    if (guest_height && screen) return std::max(screen * (percent / 100.0f) / guest_height, 0.1f);
+    return 1.0f;
+}
+#else
 // the height the picture has in the window (fitted at FrameAspect, as it is presented) times render_percent. A new size
 // counts once it has held still for half a second: a window being dragged must not remake every render target each frame
 float RenderScale(uint32_t guest_height) {
@@ -72,6 +89,7 @@ float RenderScale(uint32_t guest_height) {
     if (!guest_height || used == 0) return 1.0f;
     return std::max(used * (Get().render_percent / 100.0f) / guest_height, 0.1f);
 }
+#endif
 bool Widescreen() { return true; }
 float PresentAspect() { return 16.0f / 9.0f; }
 float FrameAspect() { return 16.0f / 9.0f; }
@@ -80,9 +98,8 @@ Renderer DefaultRenderer() { return Renderer::Vulkan; }
 
 std::filesystem::path ExeDir() {
     static const std::filesystem::path dir = [] {
-        std::error_code ec;
-        auto self = std::filesystem::read_symlink("/proc/self/exe", ec);
-        return ec ? std::filesystem::current_path() : self.parent_path();
+        auto self = linuxpaths::SelfExe();
+        return self.empty() ? std::filesystem::current_path() : self.parent_path();
     }();
     return dir;
 }
@@ -139,7 +156,17 @@ void WaitForFocus() {}
 bool PrepareGameCode(const GameFiles&) { return dispatch::Load({}); }
 
 void LogSystem() {
-    LOGR("System: Linux x86-64, %u cores, %s renderer, %s audio", std::thread::hardware_concurrency(),
+#ifdef __APPLE__
+    const char* system = "macOS";
+#else
+    const char* system = "Linux";
+#endif
+#if defined(__aarch64__)
+    const char* cpu = "arm64";
+#else
+    const char* cpu = "x86-64";
+#endif
+    LOGR("System: %s %s, %u cores, %s renderer, %s audio", system, cpu, std::thread::hardware_concurrency(),
          linuxwin::g_use_vulkan ? "Vulkan" : "null (headless)", linuxaudio::Name());
 }
 

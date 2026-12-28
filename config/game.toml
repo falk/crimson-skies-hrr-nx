@@ -8,7 +8,7 @@ xdk = 5659
 out = "generated/game"
 partitions = 64
 setjmp = 0x1F2F64  # _setjmp3 (VC20 cookie); D3DX image loaders and 0x130E50 longjmp back after its calls
-code_sections = [".text", "D3D", "D3DX", "XGRPH", "DSOUND", "BINK", "BINK32", "BINK32A", "BINK16", "BINK4444", "BINK5551", "BINKYUY2", "BINK16MX", "BINK16X2", "BINK16M", "BINK32MX", "BINK32X2", "BINK32M", "XONLINE", "XNET", "XPP"]
+code_sections = [".text", "D3D", "D3DX", "XGRPH", "DSOUND", "BINK", "BINK32", "BINK32A", "BINK16", "BINK4444", "BINK5551", "BINKYUY2", "BINK16MX", "BINK16X2", "BINK16M", "BINK32MX", "BINK32X2", "BINK32M", ".updt", "XONLINE", "XNET", "XPP"]
 library = "CrimsonSkies.dll"  # <exe>.dll, which the executable delay loads
 
 # extra entry points
@@ -398,3 +398,160 @@ code = "x86_prefetch_slot(base, ctx.ecx + ctx.esi * 4 + 4, X86_MEM32(ctx.ebx + 0
 [[inline]]  # 0x74BC0, the same
 at = 0x74CE2
 code = "x86_prefetch_slot(base, ctx.ecx + ctx.esi * 4 + 4, X86_MEM32(ctx.ebx + 0x80), 0x44, 0x74, 0xBC);"
+
+# more than ten planes in the hangar (src/common/campaign_hooks.cpp). The title update has versions of its own of some
+# of these functions: a place that moved is hooked in both, and the one the program at hand has not got is skipped
+[[hook]]
+at = 0x1048B9
+call = "Planes_TurnLimit"
+after = true
+optional = true
+
+[[hook]]
+at = 0x36D189
+call = "Planes_TurnLimit"
+after = true
+optional = true
+
+[[hook]]
+at = 0x105AC5
+call = "Planes_ScrollOn"
+after = true
+optional = true
+
+[[hook]]
+at = 0x36D625
+call = "Planes_ScrollOn"
+after = true
+optional = true
+
+[[hook]]
+at = 0x105D04
+call = "Planes_ScrollBack"
+after = true
+optional = true
+
+[[hook]]
+at = 0x36D864
+call = "Planes_ScrollBack"
+after = true
+optional = true
+
+[[hook]]
+at = 0x1075CB
+call = "Planes_FillLimit"
+after = true
+optional = true
+
+[[hook]]
+at = 0x36DE2B
+call = "Planes_FillLimit"
+after = true
+optional = true
+
+[[hook]]
+at = 0x107641
+call = "Planes_ArmLimit"
+after = true
+optional = true
+
+[[hook]]
+at = 0x36DEA1
+call = "Planes_ArmLimit"
+after = true
+optional = true
+
+[[hook]]
+at = 0x108262
+call = "Planes_NameLetters"
+after = true
+
+[[hook]]
+at = 0x10985E
+call = "Planes_ListFull"
+after = true
+optional = true
+
+[[hook]]
+at = 0x36E03E
+call = "Planes_ListFull"
+after = true
+optional = true
+
+[[hook]]
+at = 0x109871
+call = "Planes_ListRoom"
+after = true
+optional = true
+
+[[hook]]
+at = 0x36E051
+call = "Planes_ListRoom"
+after = true
+optional = true
+
+[[hook]]
+at = 0x109E99
+call = "Planes_ListFull"
+after = true
+
+[[hook]]
+at = 0x109EA2
+call = "Planes_ListRoom"
+after = true
+
+# the landing and take-off scenes of the added planes (src/common/campaign_scenes.cpp)
+[[hook]]
+at = 0x33AD4
+call = "Planes_SceneName"
+
+[[hook]]
+at = 0x33C44
+call = "Planes_SceneName"
+
+[[hook]]
+at = 0x1B040
+call = "Planes_SceneStart"
+
+[[hook]]
+at = 0x34AC40
+call = "Planes_SceneStart"
+optional = true
+
+[[hook]]
+at = 0x1AAE6
+call = "Planes_SceneRuns"
+optional = true
+
+[[hook]]
+at = 0x34A9E6
+call = "Planes_SceneRuns"
+optional = true
+
+[[hook]]
+at = 0x114E56
+call = "Planes_SceneNameChanged"
+optional = true
+
+[[hook]]
+at = 0x3721D6
+call = "Planes_SceneNameChanged"
+optional = true
+
+[[hook]]
+at = 0x11D95
+call = "Planes_ScenePart"
+
+[[hook]]
+at = 0x1B5AA
+call = "Planes_SceneFigure"
+optional = true
+
+[[hook]]
+at = 0x34B1AA
+call = "Planes_SceneFigure"
+optional = true
+
+[[hook]]
+at = 0x13391
+call = "Planes_SceneCommand"

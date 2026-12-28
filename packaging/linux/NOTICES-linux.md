@@ -13,7 +13,7 @@ it from Microsoft's release on the player's computer, checks its size (12,648,06
 ## SDL3 (zlib license)
 
 https://libsdl.org. Linked statically into the game's program (the archive carries `recipe/libs/libSDL3.a`); its
-license is in `licenses/SDL3-LICENSE.txt`.
+license is in `licenses/sdl3.txt`.
 
 ## LLVM / clang (not part of the archive)
 

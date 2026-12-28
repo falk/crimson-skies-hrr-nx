@@ -23,6 +23,12 @@ Checked 2026-12-13 with the retail `default.xbe` (certificate key `04a3c2a6...`)
 
 ## Importing a save
 
+Experimental: the launcher's "Import a save" row (or `--import-save [folder]`; without a folder, the Xbox Store
+version's saves on this PC) copies a save and signs the copy with the game's key, so a save that another copy of the
+game made is accepted (`src/common/save_import.cpp`). The source is not changed and a different save of the same player
+is never overwritten. Confirmed with a real Xbox Store save (issue #18, 2026-12-26);
+xemu and Xbox saves are untested. The steps below copy a save by hand, which only works for a save signed with the same key.
+
 The save folder name is derived from the player name by the game, so copy the folder as it is.
 
 1. Close the game. Back up `hdd\E\UDATA` (the launcher's Saves row opens it).

@@ -13,4 +13,6 @@ extern bool g_keys;    // cheat_keys: F5-F10 turn the cheats on and off in game 
 
 // GameInfo::message: F5 health, F6 ammo, F7 boost, F8 planes, F9 money, F10 tokens, each with a note on screen
 bool Message(void* hwnd, uint32_t msg, uintptr_t wp, intptr_t lp, intptr_t* result);
+
+bool Manager(uint32_t caller);  // is it the code that looks after the game's variables, which must read the real ones
 }  // namespace cheats

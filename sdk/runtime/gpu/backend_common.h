@@ -210,6 +210,7 @@ constexpr uint32_t kTexfAnisotropic = 3;
 // D3DTADDRESS values the samplers test
 constexpr uint32_t kTaddressWrap = 1;
 constexpr uint32_t kTaddressClamp = 3;
+constexpr uint32_t kTaddressBorder = 4;
 
 constexpr uint32_t kQuadVertices = 6;  // a quad drawn as two triangles
 constexpr uint32_t kQuadCorners = 4;
@@ -280,6 +281,9 @@ void EnsureProgramHash(const State& s);
 uint64_t VertexKey(const State& s, const Assembled& a, const DrawShaders& sh);
 std::string VertexHlsl(const State& s, const Assembled& a, const DrawShaders& sh);
 std::string SpriteHlsl();
+// a vertex shader that draws each point as SpriteHlsl or PointHlsl would, for a GPU without geometry shaders: an
+// instance per point, four strip vertices each
+std::string PointQuadHlsl(std::string vertex_hlsl, bool sprite);
 void KeyBlend(const State& s, PsoKey& k);
 // an unblended draw with no pixel shader or depth test
 bool PlainCopy(const State& s);

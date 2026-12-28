@@ -1,0 +1,25 @@
+# Third-party licence texts the releases carry. Tab separated: platforms (w Windows, l Linux, a Android),
+# file in this folder, component and version, where the text came from. The release scripts copy every file listed
+# for their platform and stop when one is missing or a file here is not listed. Update on every version change.
+wla	sdl3.txt	SDL 3.4.16	SDL source used by the build
+wla	sdl3-bundled.txt	code by others inside SDL 3.4.16	notices in SDL's sources
+l	sdl3-bundled-linux.txt	X11 table and Wayland protocols inside SDL 3.4.16	notices in SDL's sources
+wla	zydis.txt	Zydis 4.1.1	source used by the build
+wla	zycore.txt	Zycore (Zydis 4.1.1's submodule)	source used by the build
+wla	tomlplusplus.txt	toml++ 3.4.0	source used by the build
+wla	tomlplusplus-utf8-decoder.txt	Hoehrmann UTF-8 decoder inside toml++ 3.4.0	notice in toml++ + standard MIT text
+wla	vulkan-headers.txt	Vulkan-Headers 1.4.304	source used by the build
+wla	dxc-headers.txt	DirectXShaderCompiler 1.8.2505.1 headers	DXC download used by the build
+w	dear-imgui.txt	Dear ImGui 1.91.0	source used by the build
+w	stb-in-imgui.txt	stb libraries inside Dear ImGui 1.91.0	notices in Dear ImGui's sources
+w	proggyclean-font.txt	ProggyClean font inside Dear ImGui 1.91.0	notice in imgui_draw.cpp + standard MIT text
+wla	miniz.txt	miniz 3.0.2	third_party/miniz/LICENSE
+w	jsoncpp.txt	JsonCpp inside openxr_loader.dll	OpenXR-SDK release-1.1.65, src/external/jsoncpp/LICENSE
+w	llvm.txt	LLVM, Clang, LLD 23.1.6	LICENSE.TXT shipped with the LLVM 23.1.6 installer
+wa	llvm-bundled.txt	BLAKE3, regex, xxHash, ConvertUTF, MD5, SipHash, rpmalloc inside LLVM	llvm-project llvmorg-23.1.6 (Windows) and 22.1.8 (Zig, Android)
+wa	zlib.txt	zlib 1.3.2 (clang, lld) and 1.3.1 (Zig)	madler/zlib tags v1.3.2 and v1.3.1
+wa	zstd.txt	Zstandard 1.5.7 (clang, lld) and Zig's	facebook/zstd BSD text
+w	libxml2.txt	libxml2 2.9.12 inside lld-link.exe	GNOME libxml2 tag v2.9.12, Copyright
+w	microsoft-windows-sdk-license.rtf	d3dcompiler_47.dll, Windows SDK 10.0.26100	Windows Kits\10\Licenses\10.0.26100.0
+w	microsoft-windows-sdk-third-party-notices.rtf	Windows SDK 10.0.26100 third-party notices	Windows Kits\10\Licenses\10.0.26100.0
+w	microsoft-visual-cpp.txt	Visual C++ runtime 14.44.35211 (the DLLs, and static parts of clang and lld)	Visual C++ 2015-2022 Runtime licence terms and VS 2022 redistributable list

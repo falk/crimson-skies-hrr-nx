@@ -55,11 +55,13 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <string>
 
 #include "app/app.h"
+#include "campaign_hooks.h"
 #include "core/log.h"
 #include "cpu/x86_context.h"
 #include "head_look.h"
@@ -74,6 +76,15 @@ bool g_money = false;
 bool g_tokens = false;
 bool g_keys = true;
 
+// the window thread flips these while the game's threads read them; the settings hold them as plain bools
+#ifdef __cpp_lib_atomic_ref
+static bool On(bool& flag) { return std::atomic_ref<bool>(flag).load(std::memory_order_relaxed); }
+static void Set(bool& flag, bool on) { std::atomic_ref<bool>(flag).store(on, std::memory_order_relaxed); }
+#else  // the Android NDK's C++ library has no std::atomic_ref yet
+static bool On(bool& flag) { return __atomic_load_n(&flag, __ATOMIC_RELAXED); }
+static void Set(bool& flag, bool on) { __atomic_store_n(&flag, on, __ATOMIC_RELAXED); }
+#endif
+
 bool Message(void*, uint32_t msg, uintptr_t wp, intptr_t lp, intptr_t* result) {
     // F10 arrives as a system key (it opens the window menu otherwise)
     if ((msg != WM_KEYDOWN && msg != WM_SYSKEYDOWN) || !g_keys || (lp & (1 << 30))) return false;  // not auto-repeat
@@ -87,8 +98,9 @@ bool Message(void*, uint32_t msg, uintptr_t wp, intptr_t lp, intptr_t* result) {
                                 {VK_F9, &g_money, "unlimited money"},   {VK_F10, &g_tokens, "unlimited tokens"}};
     for (const Key& k : kKeys) {
         if (wp != k.vk) continue;
-        *k.on = !*k.on;
-        std::string note = std::string("Cheat: ") + k.name + (*k.on ? " ON" : " off");
+        const bool on = !On(*k.on);  // only this thread writes them once the game runs
+        Set(*k.on, on);
+        std::string note = std::string("Cheat: ") + k.name + (on ? " ON" : " off");
         LOGR("%s (key F%d)", note.c_str(), int(k.vk - VK_F1 + 1));
         app::PostNote(note);
         *result = 0;
@@ -123,7 +135,7 @@ bool Match(const uint8_t* s, const char* t, bool whole) {
 
 // before "test byte ptr [edx+0x158], 0x01" at 0xA5CED in a player's spawn: edx = the console's flags object
 void Cheats_God(X86Context& ctx, uint8_t* base) {
-    if (!cheats::g_health || !ctx.edx) return;
+    if (!cheats::On(cheats::g_health) || !ctx.edx) return;
     uint32_t flags = Read32(base, ctx.edx + 0x158);
     if (!(flags & 1)) {
         Write32(base, ctx.edx + 0x158, flags | 1);
@@ -155,7 +167,7 @@ void Cheats_Plane(X86Context& ctx, uint8_t* base) {
         }
         kbm::PlaneManeuver(first);
     }
-    if (!cheats::g_health) {  // turned off in game (F5)
+    if (!cheats::On(cheats::g_health)) {  // turned off in game (F5)
         if (g_god_flags) {
             Write32(base, g_god_flags + 0x158, Read32(base, g_god_flags + 0x158) & ~1u);
             g_god_flags = 0;
@@ -171,7 +183,7 @@ void Cheats_Plane(X86Context& ctx, uint8_t* base) {
             Write32(base, unit + 0x164, god ? 100 : 0);
         }
     }
-    if (!cheats::g_ammo && !cheats::g_boost && !cheats::g_health) return;
+    if (!cheats::On(cheats::g_ammo) && !cheats::On(cheats::g_boost) && !cheats::On(cheats::g_health)) return;
     static uint32_t logged = 0;
     if (logged != plane) {  // once per player plane (a new one each spawn)
         logged = plane;
@@ -182,7 +194,7 @@ void Cheats_Plane(X86Context& ctx, uint8_t* base) {
         LOGR("Cheats: player plane %08X unit %08X: secondary ammo %d of %d, boost used %.2f of %.2f s", plane, unit,
              weapon ? int32_t(Read32(base, weapon + 0x40)) : -2, int32_t(Read32(base, unit + 0x724)), used, most);
     }
-    if (cheats::g_health) {
+    if (cheats::On(cheats::g_health)) {
         // the god cheat pins health at 100 (SetHealth then SetMinHealth with 100), but planes' max is far higher, so
         // the HUD showed about 1%: keep the minimum and the health at the max instead (reported on r/recomps by
         // Plenty_Group6674). Fields written directly: the setters would send a network event each frame.
@@ -193,11 +205,11 @@ void Cheats_Plane(X86Context& ctx, uint8_t* base) {
             if (Read32(base, unit + 0x160) != most) Write32(base, unit + 0x160, most);
         }
     }
-    if (cheats::g_boost) {
+    if (cheats::On(cheats::g_boost)) {
         float zero = 0;
         std::memcpy(base + plane + 0xC0C, &zero, 4);
     }
-    if (cheats::g_ammo) {
+    if (cheats::On(cheats::g_ammo)) {
         uint32_t weapon = Read32(base, unit + 0x730);
         int32_t most = int32_t(Read32(base, unit + 0x724));
         if (weapon && most > 0) {
@@ -213,27 +225,39 @@ void Cheats_Plane(X86Context& ctx, uint8_t* base) {
 constexpr int kReaders = 8;
 static uint32_t g_cap_reader[3][kReaders];
 static int g_cap_next[3];
+static bool g_capped = false;  // any of them is set
 
-static bool Manager(uint32_t caller) { return caller >= 0x43000 && caller < 0x45000; }
+// (with the title update merged in, its versions of that code are at 0x34E090)
+bool cheats::Manager(uint32_t caller) {
+    return (caller >= 0x43000 && caller < 0x45000) || (caller >= 0x34E090 && caller < 0x34E780);
+}
 
-// the variable a money or tokens cheat stands in for: 1 money, 2 tokens, 0 neither (or that cheat is off)
+// the variable a money or tokens cheat stands in for: 1 money, 2 tokens, 0 neither
 static int MoneyVar(const uint8_t* s) {
-    if (cheats::g_money && Match(s, "g_Player0Score", true)) return 1;
-    if (cheats::g_tokens && Match(s, "g_Player0UpgradeTokens", true)) return 2;
+    if (Match(s, "g_Player0Score", true)) return 1;
+    if (Match(s, "g_Player0UpgradeTokens", true)) return 2;
     return 0;
 }
+static bool MoneyOn(int m) { return cheats::On(m == 1 ? cheats::g_money : cheats::g_tokens); }
 
 // at "ret 0x04" (0x4388C) of getVar (0x43830): [esp] = the caller, [esp+4] = the name, eax = the value string
 void Cheats_GetVar(X86Context& ctx, uint8_t* base) {
 #ifdef __SWITCH__
     if (platform::PictureVariable(ctx, base, false)) return;
 #endif
-    if (!cheats::g_planes && !cheats::g_money && !cheats::g_tokens) return;
+    if (campaign_hooks::GetVar(ctx, base)) return;  // the selected plane, when it is not there
+    if (!cheats::On(cheats::g_planes) && !cheats::On(cheats::g_money) && !cheats::On(cheats::g_tokens) && !g_capped) return;
     uint32_t caller = Read32(base, ctx.esp);
     uint32_t name = Read32(base, ctx.esp + 4);
     if (!name) return;
     const uint8_t* s = base + name;
-    if (int m = MoneyVar(s); m && !Manager(caller)) {
+    if (int m = MoneyVar(s); m && !cheats::Manager(caller)) {
+        if (!MoneyOn(m)) {  // the real amount again: what is written from here on comes from it
+            std::fill_n(g_cap_reader[m], kReaders, 0u);
+            const uint32_t* other = g_cap_reader[3 - m];
+            g_capped = std::any_of(other, other + kReaders, [](uint32_t r) { return r != 0; });
+            return;
+        }
         static bool logged[3];
         if (!logged[m]) {
             logged[m] = true;
@@ -245,10 +269,11 @@ void Cheats_GetVar(X86Context& ctx, uint8_t* base) {
         if (std::find(r, r + kReaders, caller) == r + kReaders) {  // newest replaces the oldest
             r[g_cap_next[m]] = caller;
             g_cap_next[m] = (g_cap_next[m] + 1) % kReaders;
+            g_capped = true;
         }
         return;
     }
-    if (!cheats::g_planes) return;
+    if (!cheats::On(cheats::g_planes)) return;
     if (caller >= 0x1E420 && caller < 0x1E480) return;  // the cheat test that turns saving off
     if (Match(s, "g_PF_", false) || Match(s, "gx_AllSpPlanesUnlocked", true)) {
         // g_PF_* is 0 locked, 1 found, 2 upgraded (the hangar writes 2): raise only a locked or missing value, so
@@ -273,7 +298,8 @@ bool Cheats_SetVar(X86Context& ctx, uint8_t* base) {
 #ifdef __SWITCH__
     if (platform::PictureVariable(ctx, base, true)) return true;
 #endif
-    if (!cheats::g_money && !cheats::g_tokens) return false;
+    campaign_hooks::SetVar(ctx, base);
+    if (!cheats::On(cheats::g_money) && !cheats::On(cheats::g_tokens) && !g_capped) return false;
     uint32_t name = Read32(base, ctx.esp + 4), value = Read32(base, ctx.esp + 8);
     if (!name || !value) return false;
     int m = MoneyVar(base + name);
@@ -281,7 +307,9 @@ bool Cheats_SetVar(X86Context& ctx, uint8_t* base) {
     uint32_t caller = Read32(base, ctx.esp), reader = 0;
     for (uint32_t r : g_cap_reader[m])  // the same function read the cap just before: the nearest such read
         if (r && caller > r && caller - r < 0x200 && caller - r < caller - reader) reader = r;
+    // even if the cheat was turned off since that read: the value still comes from the cap
     bool from_cap = reader != 0;
+    if (!from_cap && !MoneyOn(m)) return false;
     static int logged = 0;
     if (logged < 16) {
         logged++;

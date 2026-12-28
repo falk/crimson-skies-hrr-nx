@@ -15,15 +15,15 @@ body:
     attributes:
       label: Your copy of the game
       options:
-        - label: "I'm using my own dump of the Crimson Skies: High Road to Revenge disc for the original Xbox (USA retail release) in the assets folder."
+        - label: "I'm using my own copy of Crimson Skies: High Road to Revenge (a dump of my USA original Xbox disc, or my Xbox Store version)."
           required: true
 
   - type: input
     id: version
     attributes:
       label: Release version
-      description: From the download's file name, e.g. 1.0.0. Say so if you built it from source (and which commit).
-      placeholder: "1.0.0"
+      description: From the download's file name, e.g. 1.27.0 (the Android app is 1.29.1). Say so if you built it from source (and which commit).
+      placeholder: "1.27.0"
     validations:
       required: true
 
@@ -34,7 +34,11 @@ body:
       options:
         - Windows 11
         - Windows 10
+        - Steam Deck (Proton)
         - Linux (Proton / Wine)
+        - Linux (native test build)
+        - Android (experimental app)
+        - macOS (experimental, built from source)
         - Other
     validations:
       required: true
@@ -42,7 +46,7 @@ body:
   - type: input
     id: gpu
     attributes:
-      label: GPU and driver version
+      label: GPU and driver version (Android - phone model and Android version)
       placeholder: "NVIDIA RTX 4070, driver 596.36"
     validations:
       required: true
@@ -70,7 +74,7 @@ body:
     id: settings
     attributes:
       label: Settings
-      description: Paste your `settings.toml` (next to CrimsonSkies.exe). Frame rate, render resolution and FXAA matter most.
+      description: Windows and Linux only - paste your `settings.toml`. Frame rate, render resolution and FXAA matter most.
       render: toml
 
   - type: textarea
@@ -80,5 +84,7 @@ body:
       description: |
         Drag in the newest file from `logs\` in the game's folder. If it crashed, also attach the newest file from `CrashDumps\`.
         If it froze, please say so: leaving it frozen and running with `XBE_LOG=1` set gives a longer log.
+        Android: the logs are in `Android/data/org.csrecomp.crimsonskies/files/data/logs/` (you may need to connect the
+        phone to a computer). If you can't reach them, write that here.
     validations:
       required: true

@@ -10,7 +10,7 @@
 namespace store_job {
 
 bool Wanted();  // --import-store on the command line
-int Run();      // the process exit code
+int Run(std::string& image);  // the process exit code; image: the path of the finished image
 
 // --game named a Store package: imports it (no window, a log line each) and points game_path at the image; true when
 // game_path was changed

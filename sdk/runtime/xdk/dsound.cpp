@@ -1,6 +1,7 @@
 // DirectSound (XDK 4831, 5659 and 5849) on a host software mixer. Buffers and streams are read from guest memory as they play.
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <cmath>
 #include <deque>
@@ -1245,6 +1246,9 @@ void Render(float* out, uint32_t frames) {
 
 void Tell(X86Context& ctx, const Done& d) {
     if (d.packet.completed_ptr) W32(d.packet.completed_ptr, d.packet.size);
+    // the size is written before the status. This orders the writer only: the game's own reads are plain loads, which ARM may
+    // still reorder, so a guest thread polling the status is not promised the size with it
+    std::atomic_thread_fence(std::memory_order_release);
     if (d.packet.status_ptr) W32(d.packet.status_ptr, d.status);
     if (d.callback) {
         CallGuest(ctx, d.callback, {d.context, d.packet.context, d.status});

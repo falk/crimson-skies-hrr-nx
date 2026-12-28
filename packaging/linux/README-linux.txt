@@ -40,6 +40,22 @@ Picture sharpness
   100 is the default, 67 on a 1280x720 window is about the original 480 lines, above 100 draws bigger and averages
   down. From 20 to 300; the command line wins over the file.
 
+Cheats
+  All off by default. Turn one on in the start command (--cheat_ammo, or --cheat_ammo=0 for off), with a line in
+  data/settings.toml (cheat_ammo = true), or with its key while you play. The command line wins over the file.
+    cheat_health F5 (invincible)        cheat_ammo F6 (secondary ammo)     cheat_boost F7 (boost)
+    cheat_planes F8 (all planes)        cheat_money F9 (money)             cheat_tokens F10 (upgrade tokens)
+  cheat_keys = false turns the F5-F10 keys off. This build shows no note on screen when a key is pressed (it goes to
+  the log). Money, tokens and plane unlocks from a cheat are not written to your save.
+
+Downloadable planes (off by default)
+  The Campaign planes mod by NathanD19 lets you fly the Firebrand, Fury, Hellhound and Vampire in the story. You need
+  your own copy of the downloadable content; none is included.
+  1. Put a .zip of it (the folders of the packs) in data/dlc (make the folder if it is not there).
+  2. Add --campaign_planes to the start command, or put campaign_planes = true in data/settings.toml.
+  It is imported at the next start; the log says what was taken. The extra maps and Chicken Pox and Gun Heist are for
+  more than one player and cannot be played here yet. The planes wear the download's own paint.
+
 Where files go (portable by default)
   Everything is written in a folder named data beside crimsonskies, so the whole game lives in the folder you
   unpacked and moving or deleting that folder moves or removes it all:

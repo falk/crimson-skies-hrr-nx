@@ -5,6 +5,7 @@ The Xbox app on Windows ("Xbox Backward Compatibility on PC", 2026) installs Cri
 read that directly, so it converts it once into a normal disc image, `assets\CrimsonSkies.iso` (about 4.4 GB), which it
 already reads. Windows only. The package holds the same untouched USA retail `default.xbe` (SHA-1 65f5d29d...) as the
 disc, verified on a real install by the reporter of issue #16.
+The Australian Store's copy (SHA-1 05f06eee..., issue #24) is accepted too: the same program with another region certificate.
 
 Written with AI assistance (Claude), from the format as the reporter's install showed it. No code of another launcher
 is used.

@@ -3,7 +3,12 @@
 // through a pipe made at install, so its module paths can be masked before they reach the file.
 #include "linux/crash_linux.h"
 
+#ifndef __ANDROID__
 #include <execinfo.h>
+#else
+static int backtrace(void**, int) { return 0; }
+static void backtrace_symbols_fd(void* const*, int, int) {}
+#endif
 #include <fcntl.h>
 #include <signal.h>
 #include <string.h>
@@ -152,7 +157,16 @@ void Install(const char* log_dir) {
     InstallThreadStack();
     void* warm[4];
     backtrace(warm, 4);
+#ifdef __APPLE__
+    if (pipe(g_pipe) != 0) g_pipe[0] = g_pipe[1] = -1;
+    for (int fd : g_pipe) {
+        if (fd < 0) continue;
+        fcntl(fd, F_SETFL, O_NONBLOCK);
+        fcntl(fd, F_SETFD, FD_CLOEXEC);
+    }
+#else
     if (pipe2(g_pipe, O_NONBLOCK | O_CLOEXEC) != 0) g_pipe[0] = g_pipe[1] = -1;
+#endif
     // a folder name too long for the buffer: no file output rather than a cut-off name opened with O_TRUNC
     int written = snprintf(g_crash_path, sizeof g_crash_path, "%s/crash.txt", log_dir);
     if (written < 0 || size_t(written) >= sizeof g_crash_path) g_crash_path[0] = 0;

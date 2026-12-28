@@ -52,17 +52,31 @@ https://github.com/GPUOpen-Effects/FidelityFX-FSR — MIT License. The runtime's
 > TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 > SOFTWARE.
 
-The SDK's executables include these libraries (their licenses are in the release's `licenses` folder):
+## Components in the downloads
 
-| Library | License |
-|---|---|
-| [Zydis](https://github.com/zyantific/zydis) (and Zycore) | MIT |
-| [toml++](https://github.com/marzer/tomlplusplus) | MIT |
-| [Dear ImGui](https://github.com/ocornut/imgui) | MIT |
-| [SDL3](https://github.com/libsdl-org/SDL) | zlib |
-| [LLVM](https://llvm.org) Clang and LLD, shipped in `compiler\` to build the game's code on the player's PC | Apache-2.0 with LLVM exceptions |
-| Microsoft Visual C++ runtime (`msvcp140.dll`, `vcruntime140.dll`, `vcruntime140_1.dll`) | Visual Studio redistributable |
-| Microsoft shader compiler (`d3dcompiler_47.dll`, from the Windows SDK's `Redist\D3D` folder) | Windows SDK redistributable |
+The full licence texts are in the download's `licenses` folder (in the Android app: its licences screen).
+
+| Component | Where | License | Text |
+|---|---|---|---|
+| [Zydis](https://github.com/zyantific/zydis) 4.1.1 and Zycore | all | MIT | `zydis.txt`, `zycore.txt` |
+| [toml++](https://github.com/marzer/tomlplusplus) 3.4.0, with Bjoern Hoehrmann's UTF-8 decoder | all | MIT | `tomlplusplus*.txt` |
+| [SDL](https://github.com/libsdl-org/SDL) 3.4.16 | all | zlib | `sdl3.txt` |
+| Code inside SDL: hidapi, yuv2rgb, fdlibm, qsort, stb_image, miniz, SDL_gfx rotation, DirectX, OpenGL and Khronos headers; on Linux also Wayland protocols and an X11 table | all | BSD, MIT, zlib, Apache-2.0, public domain | `sdl3-bundled*.txt` |
+| [Vulkan-Headers](https://github.com/KhronosGroup/Vulkan-Headers) 1.4.304 | all | Apache-2.0 / MIT | `vulkan-headers.txt` |
+| [DirectX Shader Compiler](https://github.com/microsoft/DirectXShaderCompiler) 1.8.2505.1 interface headers (no DXC binary is shipped) | all | LLVM (NCSA) / MIT | `dxc-headers.txt` |
+| [Dear ImGui](https://github.com/ocornut/imgui) 1.91.0, with stb and the ProggyClean font | Windows | MIT / public domain | `dear-imgui.txt`, `stb-in-imgui.txt`, `proggyclean-font.txt` |
+| [miniz](https://github.com/richgel999/miniz) 3.0.2 | Windows, Linux, Android | MIT | `miniz.txt` |
+| [OpenXR loader](https://github.com/KhronosGroup/OpenXR-SDK) 1.1.65, with JsonCpp | Windows | Apache-2.0; MIT / public domain | `openxr.txt`, `jsoncpp.txt` |
+| [LLVM](https://llvm.org) Clang and LLD 23.1.6, shipped in `compiler\` to build the game's code on the player's PC | Windows | Apache-2.0 with LLVM exceptions | `llvm.txt` |
+| Inside them: BLAKE3, OpenBSD regex, xxHash, ConvertUTF, MD5, SipHash, rpmalloc | Windows, Android | Apache-2.0 / CC0, BSD, Unicode, public domain | `llvm-bundled.txt` |
+| zlib and Zstandard, inside Clang, LLD and Zig | Windows, Android | zlib; BSD | `zlib.txt`, `zstd.txt` |
+| libxml2 2.9.12, inside LLD | Windows | MIT | `libxml2.txt` |
+| Microsoft Visual C++ runtime (`msvcp140.dll`, `vcruntime140.dll`, `vcruntime140_1.dll`) | Windows | Visual Studio redistributable | `microsoft-visual-cpp.txt` |
+| Microsoft shader compiler (`d3dcompiler_47.dll`) | Windows | Windows SDK redistributable | `microsoft-windows-sdk-*.rtf` |
+
+The Android app also builds in glslang 16.6.0, SPIRV-Tools, SPIRV-Headers, [Zig](https://ziglang.org) 0.17.1 (with musl
+and libc++); their texts are in the app. FFmpeg and Real-ESRGAN, used for the optional AI cutscenes and textures, are
+not part of any download: the player's PC fetches them from their publishers when the player asks for that step.
 
 ## LeiaSR (Simulated Reality) SDK interfaces
 

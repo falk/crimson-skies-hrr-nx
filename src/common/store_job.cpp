@@ -115,7 +115,7 @@ bool HasFlag(const wchar_t* flag) {
 
 bool Wanted() { return HasFlag(L"--import-store"); }
 
-int Run() {
+int Run(std::string& image) {
     std::freopen("NUL", "w", stderr);  // the log also writes to stderr: the output is only our own lines
     fs::path given = Named(L"--import-store"), package = store_import::ResolvePackage(given);
     if (given.empty()) {
@@ -129,6 +129,7 @@ int Run() {
     bool verify = HasFlag(L"--verify-only");
     store_import::Result r = Do(package, verify, true);
     bool ok = r.status == store_import::Status::Ok;
+    if (ok && !verify) image = Utf8(r.iso);
     std::printf("progress 1.000 %s%s\n", ok ? "" : "Failed: ", r.message.c_str());
     return ok ? 0 : 1;
 }

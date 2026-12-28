@@ -71,7 +71,7 @@ SRC="$(ls "$RT"/*/*.cpp | grep -Ev '/runtime/(app|linux)/|/core/input.cpp|/audio
          grep -Ev '/gpu/(backend_common|d3d11|d3d12|leiasr|movies|shader_builds|spirv|texturedumper|vulkan|vulkan_api|xr).cpp')
      $REPO/src/game/hooks.cpp $REPO/src/common/frame_rate.cpp $REPO/src/common/widescreen.cpp $REPO/src/common/feedback.cpp
      $REPO/src/common/view_cull.cpp $REPO/src/common/draw_distance.cpp
-     $REPO/src/common/cheats.cpp $REPO/src/common/fast_math.cpp
+     $REPO/src/common/cheats.cpp $REPO/src/common/campaign_hooks.cpp $REPO/src/common/campaign_scenes.cpp $REPO/src/common/fast_math.cpp
      $(ls "$SW"/*.cpp) $(ls "$DK"/*.cpp)"
 objs=(); compile_jobs=()
 for f in $SRC; do

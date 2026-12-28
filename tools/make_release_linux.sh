@@ -70,7 +70,7 @@ strip --strip-unneeded "$STAGE/crimsonskies" "$STAGE/xbe_recomp"
 cp "$R/recipe.txt" "$STAGE/recipe/"
 for o in $(grep '^obj ' "$R/recipe.txt" | cut -d' ' -f2); do   # exactly the objects the recipe names
     [ -f "$R/$o" ] && [ ! -L "$R/$o" ] || { echo "recipe object $o is not a regular file" >&2; exit 1; }
-    case "$o" in objs/[0-9][0-9][0-9]-*.cpp.o) ;; *) echo "unexpected recipe object name $o" >&2; exit 1;; esac
+    case "$o" in objs/[0-9][0-9][0-9]-*.cpp.o|objs/[0-9][0-9][0-9]-miniz.c.o) ;; *) echo "unexpected recipe object name $o" >&2; exit 1;; esac
     cp "$R/$o" "$STAGE/recipe/$o"
 done
 cp "$R/libs/libSDL3.a" "$STAGE/recipe/libs/"
@@ -86,9 +86,18 @@ done
 cp packaging/linux/recomplauncher.json packaging/linux/README-linux.txt "$STAGE/"
 cp LICENSE "$STAGE/LICENSE"
 { cat THIRD_PARTY_NOTICES.md; cat packaging/linux/NOTICES-linux.md; } > "$STAGE/THIRD_PARTY_NOTICES.txt"
+# licence texts: the SDK's two, then every file licenses/MANIFEST.tsv lists for Linux
+cp sdk/LICENSE "$STAGE/licenses/xboxxberecomp.txt"
+cp sdk/THIRD_PARTY.txt "$STAGE/licenses/xboxxberecomp-third-party.txt"
+LICLIST="xboxxberecomp.txt xboxxberecomp-third-party.txt"
+while IFS=$'\t' read -r plat file _; do
+    case "$plat" in ''|'#'*) continue ;; *l*) ;; *) continue ;; esac
+    [ -f "licenses/$file" ] || { echo "licence text missing: licenses/$file" >&2; exit 1; }
+    cp "licenses/$file" "$STAGE/licenses/$file"; LICLIST="$LICLIST $file"
+done < <(tr -d '\r' < licenses/MANIFEST.tsv)
 SDLSRC=$(sed -n 's/^SDL3_SOURCE_DIR:STATIC=//p' "$BUILD/CMakeCache.txt")
-[ -f "$SDLSRC/LICENSE.txt" ] || { echo "SDL3's LICENSE.txt not found (SDL3_SOURCE_DIR in the build cache)" >&2; exit 1; }
-cp "$SDLSRC/LICENSE.txt" "$STAGE/licenses/SDL3-LICENSE.txt"
+[ -f "$SDLSRC/LICENSE.txt" ] && [ "$(tr -d '\r' < "$SDLSRC/LICENSE.txt")" = "$(tr -d '\r' < licenses/sdl3.txt)" ] ||
+    { echo "licenses/sdl3.txt differs from the build's SDL3 LICENSE.txt (or it is not found): update licenses/" >&2; exit 1; }
 
 # ---- content check over what will be packed: no game data, no generated code, nothing of the builder's
 fail=0
@@ -96,9 +105,12 @@ fail=0
 odd=$(find "$STAGE" ! -type f ! -type d || true)
 [ -z "$odd" ] || { echo "CONTENT-CHECK: not a regular file or folder:"; echo "$odd"; fail=1; }
 # 2. every file must match the allowlist; anything else (a .bin, an .xbe, a generated header, a stray archive) fails
-allowed='^\./(crimsonskies|xbe_recomp|LICENSE|THIRD_PARTY_NOTICES\.txt|README-linux\.txt|recomplauncher\.json|licenses/SDL3-LICENSE\.txt|recipe/recipe\.txt|recipe/objs/[0-9]{3}-[A-Za-z0-9_.+-]+\.cpp\.o|recipe/libs/libSDL3\.a|recipe/config/game\.toml|recipe/runtime/cpu/(x86_context|x86_ops)\.h|recipe/runtime/cpu/freestanding/(cmath|cstdint|cstring|limits|type_traits)|recipe/xdk/[0-9]+/(layout|signatures)\.toml)$'
+allowed='^\./(crimsonskies|xbe_recomp|LICENSE|THIRD_PARTY_NOTICES\.txt|README-linux\.txt|recomplauncher\.json|licenses/[a-z0-9.+-]+\.txt|recipe/recipe\.txt|recipe/objs/[0-9]{3}-[A-Za-z0-9_.+-]+\.cpp\.o|recipe/objs/[0-9]{3}-miniz\.c\.o|recipe/libs/libSDL3\.a|recipe/config/game\.toml|recipe/runtime/cpu/(x86_context|x86_ops)\.h|recipe/runtime/cpu/freestanding/(cmath|cstdint|cstring|limits|type_traits)|recipe/xdk/[0-9]+/(layout|signatures)\.toml)$'
 stray=$(cd "$STAGE" && find . -type f | grep -vE "$allowed" || true)
 [ -z "$stray" ] || { echo "CONTENT-CHECK: files outside the allowlist:"; echo "$stray"; fail=1; }
+# 2b. licenses/ holds exactly the files copied above
+[ "$(cd "$STAGE/licenses" && find . -type f | sed 's|^\./||' | sort)" = "$(tr ' ' '\n' <<<"$LICLIST" | sort)" ] ||
+    { echo "CONTENT-CHECK: licenses/ differs from MANIFEST.tsv's Linux list"; fail=1; }
 # 3. denylist on top (names that must never appear, whatever the allowlist says)
 bad=$(cd "$STAGE" && find . -type f | grep -E -i '\.(bin|xbe|iso|xiso|bik|xpr|xwb|xsb|wma|dll|exe)$|x86_recomp\.[0-9]|x86_func_mapping|exports\.def|imports\.def|image_symbols|hook_exports|/generated/|default\.xbe|(^|/)gen(/|$)|\.cpp$' || true)
 [ -z "$bad" ] || { echo "CONTENT-CHECK: forbidden file names:"; echo "$bad"; fail=1; }
